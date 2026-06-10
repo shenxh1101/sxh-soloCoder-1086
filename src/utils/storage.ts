@@ -1,8 +1,8 @@
 const STORAGE_KEY = 'asyncflow_data';
 const SCHEMA_VERSION_KEY = 'asyncflow_schema_version';
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
-import type { MigrationResult } from '../shared/types';
+import type { MigrationResult, Notification, Decision } from '../shared/types';
 
 export interface StorageData {
   currentUserId: string;
@@ -110,6 +110,34 @@ export const runMigrations = (): MigrationResult => {
         stagnant: storedSettings.stagnant ?? true,
       };
       saveToStorage('notificationSettings', migratedSettings);
+    }
+  }
+
+  if (currentVersion < 3) {
+    const storedNotifications = loadFromStorage<any[]>('notifications', null);
+    const storedDecisions = loadFromStorage<any[]>('decisions', null);
+    if (storedNotifications) {
+      const decisionsMap = new Map<string, Decision>();
+      if (storedDecisions) {
+        storedDecisions.forEach((d: Decision) => decisionsMap.set(d.id, d));
+      }
+      const migratedNotifications: Notification[] = storedNotifications.map(n => {
+        if (n.type !== 'deadline' || n.subtype) return n;
+        const decision = decisionsMap.get(n.relatedId);
+        if (decision) {
+          const now = new Date();
+          const deadline = new Date(decision.deadline);
+          const diffDays = Math.ceil((deadline.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+          let subtype: 'advance' | 'today' | 'overdue' = 'today';
+          if (diffDays < 0) subtype = 'overdue';
+          else if (diffDays === 0) subtype = 'today';
+          else if (diffDays <= 3) subtype = 'advance';
+          else subtype = 'advance';
+          return { ...n, subtype };
+        }
+        return { ...n, subtype: 'today' };
+      });
+      saveToStorage('notifications', migratedNotifications);
     }
   }
 

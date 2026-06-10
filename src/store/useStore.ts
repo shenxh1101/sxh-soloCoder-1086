@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import type {
   User, Post, Topic, Decision, Notification, Comment,
-  NotificationSettings, TimelineEvent, MigrationResult
+  NotificationSettings, TimelineEvent, MigrationResult,
+  ProjectRetrospective, WeeklyReportTemplate, OwnerChangeAnalysis, VoteImpactAnalysis
 } from '../shared/types';
 import { mockUsers, mockPosts, mockTopics, mockDecisions, mockNotifications, mockComments } from '../utils/mockData';
 import { loadFromStorage, saveToStorage, getCurrentUserId, runMigrations } from '../utils/storage';
@@ -27,6 +28,8 @@ interface StoreState {
   comments: Comment[];
   notificationSettings: NotificationSettings;
   migrationResult: MigrationResult | null;
+  reportTemplates: WeeklyReportTemplate[];
+  activeReportTemplateId: string | null;
 
   getCurrentUser: () => User | undefined;
   getUserById: (id: string) => User | undefined;
@@ -54,6 +57,7 @@ interface StoreState {
   updateDecisionReminder: (decisionId: string, reminderTime: string) => void;
   checkDeadlineReminders: () => void;
   getProjectTimeline: (project: string) => TimelineEvent[];
+  getProjectRetrospective: (project: string) => ProjectRetrospective;
 
   markNotificationRead: (notificationId: string) => void;
   markAllNotificationsRead: () => void;
@@ -63,6 +67,11 @@ interface StoreState {
 
   updateCurrentUserFocus: (focus: string) => void;
   dismissMigrationWarning: () => void;
+
+  saveReportTemplate: (template: Omit<WeeklyReportTemplate, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => WeeklyReportTemplate;
+  deleteReportTemplate: (templateId: string) => void;
+  setActiveReportTemplate: (templateId: string | null) => void;
+  getActiveReportTemplate: () => WeeklyReportTemplate | null;
 }
 
 export const useStore = create<StoreState>((set, get) => ({
@@ -75,6 +84,8 @@ export const useStore = create<StoreState>((set, get) => ({
   comments: loadFromStorage<Comment[]>('comments', mockComments),
   notificationSettings: loadFromStorage<NotificationSettings>('notificationSettings', defaultNotificationSettings),
   migrationResult: null,
+  reportTemplates: loadFromStorage<WeeklyReportTemplate[]>('reportTemplates', []),
+  activeReportTemplateId: loadFromStorage<string | null>('activeReportTemplateId', null),
 
   getCurrentUser: () => {
     const { currentUserId, users } = get();
@@ -863,5 +874,278 @@ export const useStore = create<StoreState>((set, get) => ({
     });
     set({ users: updatedUsers });
     saveToStorage('users', updatedUsers);
+  },
+
+  getProjectRetrospective: (project): ProjectRetrospective => {
+    const { posts, topics, decisions, comments, users } = get();
+    const now = new Date();
+
+    const projectPosts = posts.filter(p => p.project === project);
+    const projectTopics = topics.filter(t => t.project === project);
+    const projectDecisions = decisions.filter(d => d.project === project);
+    const projectComments = comments.filter(c => projectTopics.some(t => t.id === c.topicId));
+
+    const allDates = [
+      ...projectPosts.map(p => new Date(p.createdAt)),
+      ...projectTopics.map(t => new Date(t.createdAt)),
+      ...projectDecisions.map(d => new Date(d.createdAt)),
+    ];
+    const startDate = allDates.length > 0 ? new Date(Math.min(...allDates.map(d => d.getTime()))) : now;
+    const endDate = allDates.length > 0 ? new Date(Math.max(...allDates.map(d => d.getTime()))) : now;
+    const totalDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+
+    const activeTopics = projectTopics.filter(t => t.status === 'open' || t.status === 'voting');
+    const resolvedTopics = projectTopics.filter(t => t.status === 'resolved');
+    const stagnantTopics = projectTopics.filter(t => t.status === 'stagnant');
+
+    const topDiscussedTopics = projectTopics
+      .map(t => ({
+        topic: t,
+        commentCount: projectComments.filter(c => c.topicId === t.id).length,
+      }))
+      .sort((a, b) => b.commentCount - a.commentCount)
+      .slice(0, 3);
+
+    let totalVotes = 0;
+    const voteImpacts: VoteImpactAnalysis[] = projectTopics.map(topic => {
+      const sortedOptions = [...topic.options].sort((a, b) => b.votes.length - a.votes.length);
+      const winner = sortedOptions[0];
+      const runnerUp = sortedOptions[1];
+      const topicTotalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
+      totalVotes += topicTotalVotes;
+
+      const relatedDecision = projectDecisions.find(d => d.topicId === topic.id);
+      const margin = winner && runnerUp ? winner.votes.length - runnerUp.votes.length : winner?.votes.length || 0;
+
+      return {
+        topicId: topic.id,
+        topicTitle: topic.title,
+        winningOptionIndex: winner ? topic.options.indexOf(winner) : 0,
+        winningOptionText: winner?.text || '',
+        winningVotes: winner?.votes.length || 0,
+        totalVotes: topicTotalVotes,
+        margin,
+        keyVoters: winner ? winner.votes : [],
+        ledToDecision: !!relatedDecision,
+        decisionId: relatedDecision?.id,
+        decisionTitle: relatedDecision?.title,
+      };
+    });
+
+    const unanimousVotes = voteImpacts.filter(v => v.totalVotes > 0 && v.margin === v.totalVotes);
+    const closeVotes = voteImpacts.filter(v => v.totalVotes > 1 && v.margin <= 1);
+
+    const completedDecisions = projectDecisions.filter(d => d.status === 'completed');
+    const overdueDecisions = projectDecisions.filter(d => d.status === 'overdue');
+    const inProgressDecisions = projectDecisions.filter(d => d.status === 'in-progress');
+    const pendingDecisions = projectDecisions.filter(d => d.status === 'pending');
+
+    const completedDays = completedDecisions.map(d => {
+      const createdAt = new Date(d.createdAt);
+      const deadline = new Date(d.deadline);
+      return Math.ceil((deadline.getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24));
+    });
+    const avgDaysToComplete = completedDays.length > 0
+      ? completedDays.reduce((a, b) => a + b, 0) / completedDays.length
+      : null;
+
+    const ownerChanges: OwnerChangeAnalysis[] = [];
+    projectDecisions.forEach(decision => {
+      decision.ownerHistory.forEach((change, idx) => {
+        if (idx === 0) return;
+        const prevChange = decision.ownerHistory[idx - 1];
+        const changedAt = new Date(change.changedAt);
+        const deadline = new Date(decision.deadline);
+        const daysToCompleteAfterChange = decision.status === 'completed'
+          ? Math.ceil((deadline.getTime() - changedAt.getTime()) / (1000 * 60 * 60 * 24))
+          : null;
+        const becameOverdueAfterChange = decision.status === 'overdue' && changedAt < deadline;
+
+        ownerChanges.push({
+          previousOwnerId: prevChange.ownerId,
+          newOwnerId: change.ownerId,
+          changedAt: change.changedAt,
+          daysToCompleteAfterChange,
+          becameOverdueAfterChange,
+          statusAtChange: 'pending',
+          finalStatus: decision.status,
+        });
+      });
+    });
+
+    const slowProgressOwnerChanges = ownerChanges.filter(
+      c => c.becameOverdueAfterChange || (c.daysToCompleteAfterChange && c.daysToCompleteAfterChange > 14)
+    );
+
+    const events = get().getProjectTimeline(project);
+    const keyMilestones = events
+      .filter(e => e.type === 'decision' || e.type === 'vote' || e.type === 'overdue')
+      .slice(0, 8);
+
+    const participantMap = new Map<string, {
+      postCount: number;
+      topicCount: number;
+      voteCount: number;
+      decisionCount: number;
+      commentCount: number;
+    }>();
+
+    projectPosts.forEach(p => {
+      const existing = participantMap.get(p.userId) || { postCount: 0, topicCount: 0, voteCount: 0, decisionCount: 0, commentCount: 0 };
+      participantMap.set(p.userId, { ...existing, postCount: existing.postCount + 1 });
+    });
+    projectTopics.forEach(t => {
+      const existing = participantMap.get(t.userId) || { postCount: 0, topicCount: 0, voteCount: 0, decisionCount: 0, commentCount: 0 };
+      participantMap.set(t.userId, { ...existing, topicCount: existing.topicCount + 1 });
+      t.options.forEach(opt => opt.votes.forEach(v => {
+        const vExisting = participantMap.get(v) || { postCount: 0, topicCount: 0, voteCount: 0, decisionCount: 0, commentCount: 0 };
+        participantMap.set(v, { ...vExisting, voteCount: vExisting.voteCount + 1 });
+      }));
+    });
+    projectDecisions.forEach(d => {
+      const existing = participantMap.get(d.ownerId) || { postCount: 0, topicCount: 0, voteCount: 0, decisionCount: 0, commentCount: 0 };
+      participantMap.set(d.ownerId, { ...existing, decisionCount: existing.decisionCount + 1 });
+    });
+    projectComments.forEach(c => {
+      const existing = participantMap.get(c.userId) || { postCount: 0, topicCount: 0, voteCount: 0, decisionCount: 0, commentCount: 0 };
+      participantMap.set(c.userId, { ...existing, commentCount: existing.commentCount + 1 });
+    });
+
+    const participants = Array.from(participantMap.entries())
+      .map(([userId, stats]) => ({ userId, ...stats }))
+      .sort((a, b) => (b.postCount + b.topicCount + b.voteCount) - (a.postCount + a.topicCount + a.voteCount));
+
+    const insights: string[] = [];
+    if (stagnantTopics.length > 0) {
+      insights.push(`有 ${stagnantTopics.length} 个议题停滞超过 3 天，建议跟进。`);
+    }
+    if (overdueDecisions.length > 0) {
+      insights.push(`${overdueDecisions.length} 个决策已逾期，需重点关注。`);
+    }
+    if (unanimousVotes.length > 0) {
+      insights.push(`${unanimousVotes.length} 次投票为全票通过，团队共识度高。`);
+    }
+    if (closeVotes.length > 0) {
+      insights.push(`${closeVotes.length} 次投票结果接近，建议讨论后再决策。`);
+    }
+    if (slowProgressOwnerChanges.length > 0) {
+      insights.push(`${slowProgressOwnerChanges.length} 次负责人交接后进度变慢或逾期。`);
+    }
+    if (avgDaysToComplete !== null) {
+      insights.push(`决策平均完成周期约 ${Math.round(avgDaysToComplete)} 天。`);
+    }
+    if (insights.length === 0) {
+      insights.push('项目整体推进顺利，暂无明显风险点。');
+    }
+
+    return {
+      project,
+      duration: {
+        startDate: startDate.toISOString(),
+        endDate: endDate.toISOString(),
+        totalDays,
+      },
+      phaseSummary: {
+        discussionPhase: {
+          topicCount: projectTopics.length,
+          activeTopics,
+          resolvedTopics,
+          stagnantTopics,
+          topDiscussedTopics,
+        },
+        votingPhase: {
+          totalVotes,
+          voteImpacts,
+          unanimousVotes,
+          closeVotes,
+        },
+        executionPhase: {
+          decisionCount: projectDecisions.length,
+          completedCount: completedDecisions.length,
+          overdueCount: overdueDecisions.length,
+          inProgressCount: inProgressDecisions.length,
+          pendingCount: pendingDecisions.length,
+          avgDaysToComplete,
+          ownerChanges,
+          slowProgressOwnerChanges,
+        },
+      },
+      keyMilestones,
+      participants,
+      overallInsights: insights,
+    };
+  },
+
+  saveReportTemplate: (templateInput) => {
+    const { reportTemplates } = get();
+    const now = new Date().toISOString();
+    let saved: WeeklyReportTemplate;
+
+    if (templateInput.id) {
+      const idx = reportTemplates.findIndex(t => t.id === templateInput.id);
+      if (idx >= 0) {
+        saved = {
+          ...reportTemplates[idx],
+          ...templateInput,
+          id: templateInput.id,
+          updatedAt: now,
+        };
+        const updated = [...reportTemplates];
+        updated[idx] = saved;
+
+        if (saved.isDefault) {
+          updated.forEach(t => { t.isDefault = t.id === saved.id; });
+        }
+
+        set({ reportTemplates: updated });
+        saveToStorage('reportTemplates', updated);
+        return saved;
+      }
+    }
+
+    saved = {
+      ...templateInput,
+      id: `tpl_${generateId()}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const updatedTemplates = [...reportTemplates];
+    if (saved.isDefault) {
+      updatedTemplates.forEach(t => { t.isDefault = false; });
+    }
+    if (updatedTemplates.length === 0) {
+      saved.isDefault = true;
+    }
+    updatedTemplates.push(saved);
+
+    set({ reportTemplates: updatedTemplates });
+    saveToStorage('reportTemplates', updatedTemplates);
+    return saved;
+  },
+
+  deleteReportTemplate: (templateId) => {
+    const { reportTemplates, activeReportTemplateId } = get();
+    const updated = reportTemplates.filter(t => t.id !== templateId);
+    let newActive = activeReportTemplateId;
+    if (activeReportTemplateId === templateId) {
+      newActive = updated.find(t => t.isDefault)?.id || updated[0]?.id || null;
+    }
+    set({ reportTemplates: updated, activeReportTemplateId: newActive });
+    saveToStorage('reportTemplates', updated);
+    saveToStorage('activeReportTemplateId', newActive);
+  },
+
+  setActiveReportTemplate: (templateId) => {
+    set({ activeReportTemplateId: templateId });
+    saveToStorage('activeReportTemplateId', templateId);
+  },
+
+  getActiveReportTemplate: () => {
+    const { reportTemplates, activeReportTemplateId } = get();
+    if (activeReportTemplateId) {
+      return reportTemplates.find(t => t.id === activeReportTemplateId) || null;
+    }
+    return reportTemplates.find(t => t.isDefault) || reportTemplates[0] || null;
   },
 }));

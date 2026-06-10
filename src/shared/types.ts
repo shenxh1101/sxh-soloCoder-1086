@@ -141,4 +141,92 @@ export interface TimelineEvent {
   comment?: string;
 }
 
+export interface OwnerChangeAnalysis {
+  previousOwnerId: string;
+  newOwnerId: string;
+  changedAt: string;
+  daysToCompleteAfterChange: number | null;
+  becameOverdueAfterChange: boolean;
+  statusAtChange: Decision['status'];
+  finalStatus: Decision['status'];
+}
+
+export interface VoteImpactAnalysis {
+  topicId: string;
+  topicTitle: string;
+  winningOptionIndex: number;
+  winningOptionText: string;
+  winningVotes: number;
+  totalVotes: number;
+  margin: number;
+  keyVoters: string[];
+  ledToDecision: boolean;
+  decisionId?: string;
+  decisionTitle?: string;
+}
+
+export interface ProjectRetrospective {
+  project: string;
+  duration: {
+    startDate: string;
+    endDate: string;
+    totalDays: number;
+  };
+  phaseSummary: {
+    discussionPhase: {
+      topicCount: number;
+      activeTopics: Topic[];
+      resolvedTopics: Topic[];
+      stagnantTopics: Topic[];
+      topDiscussedTopics: { topic: Topic; commentCount: number }[];
+    };
+    votingPhase: {
+      totalVotes: number;
+      voteImpacts: VoteImpactAnalysis[];
+      unanimousVotes: VoteImpactAnalysis[];
+      closeVotes: VoteImpactAnalysis[];
+    };
+    executionPhase: {
+      decisionCount: number;
+      completedCount: number;
+      overdueCount: number;
+      inProgressCount: number;
+      pendingCount: number;
+      avgDaysToComplete: number | null;
+      ownerChanges: OwnerChangeAnalysis[];
+      slowProgressOwnerChanges: OwnerChangeAnalysis[];
+    };
+  };
+  keyMilestones: TimelineEvent[];
+  participants: {
+    userId: string;
+    postCount: number;
+    topicCount: number;
+    voteCount: number;
+    decisionCount: number;
+    commentCount: number;
+  }[];
+  overallInsights: string[];
+}
+
+export interface WeeklyReportTemplate {
+  id: string;
+  name: string;
+  sections: {
+    topPicks: boolean;
+    posts: boolean;
+    topics: boolean;
+    decisions: boolean;
+    newOverdue: boolean;
+    allOverdue: boolean;
+    overview: boolean;
+  };
+  groupBy: 'project' | 'owner';
+  includeOverdueDetails: boolean;
+  selectedProjects: string[] | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type PageType = 'feed' | 'topics' | 'decisions' | 'team' | 'notifications';
