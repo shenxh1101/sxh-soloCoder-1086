@@ -1,9 +1,10 @@
-import type { Decision, Post, WeeklyReport } from '../shared/types';
+import type { Decision, Post, Topic, WeeklyReport, ProjectWeeklyData } from '../shared/types';
 import { getWeekRange } from './dateUtils';
 
 export const generateWeeklyReport = (
   decisions: Decision[],
   posts: Post[],
+  topics: Topic[],
   topicsCreated: number,
   topicsResolved: number
 ): WeeklyReport => {
@@ -22,33 +23,40 @@ export const generateWeeklyReport = (
     return date >= start && date <= end;
   });
 
-  const projectSummary: Record<string, { posts: number; decisions: number }> = {};
-  
-  weekPosts.forEach(p => {
-    if (!projectSummary[p.project]) {
-      projectSummary[p.project] = { posts: 0, decisions: 0 };
-    }
-    projectSummary[p.project].posts++;
+  const weekTopics = topics.filter(t => {
+    const date = new Date(t.createdAt);
+    return date >= start && date <= end;
   });
 
-  weekDecisions.forEach(d => {
-    if (!projectSummary[d.project]) {
-      projectSummary[d.project] = { posts: 0, decisions: 0 };
-    }
-    projectSummary[d.project].decisions++;
+  const weekTopicsResolved = topics.filter(t => {
+    return t.status === 'resolved' && new Date(t.lastActivityAt) >= start && new Date(t.lastActivityAt) <= end;
   });
 
-  const highlights = weekDecisions
+  const allProjects = new Set<string>();
+  weekPosts.forEach(p => allProjects.add(p.project));
+  weekDecisions.forEach(d => allProjects.add(d.project));
+  weekTopics.forEach(t => allProjects.add(t.project));
+
+  const projectData: ProjectWeeklyData[] = Array.from(allProjects).map(project => ({
+    project,
+    posts: weekPosts.filter(p => p.project === project),
+    topicsOpen: weekTopics.filter(t => t.project === project && t.status !== 'resolved'),
+    topicsResolved: weekTopicsResolved.filter(t => t.project === project),
+    decisions: weekDecisions.filter(d => d.project === project),
+    overdueDecisions: decisions.filter(d => d.project === project && d.status === 'overdue'),
+  }));
+
+  const favoriteDecisions = weekDecisions
     .filter(d => d.isFavorite)
-    .map(d => `· ${d.title}`);
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const summary = buildSummary(
     weekPosts.length,
     weekDecisions.length,
     topicsCreated,
     topicsResolved,
-    projectSummary,
-    highlights
+    projectData,
+    favoriteDecisions
   );
 
   return {
@@ -58,6 +66,8 @@ export const generateWeeklyReport = (
     posts: weekPosts,
     topicsCreated,
     topicsResolved,
+    favoriteDecisions,
+    projectData,
     summary,
   };
 };
@@ -67,8 +77,8 @@ const buildSummary = (
   decisionCount: number,
   topicsCreated: number,
   topicsResolved: number,
-  projectSummary: Record<string, { posts: number; decisions: number }>,
-  highlights: string[]
+  projectData: ProjectWeeklyData[],
+  favoriteDecisions: Decision[]
 ): string => {
   const lines: string[] = [];
 
@@ -80,26 +90,37 @@ const buildSummary = (
   lines.push(`- **已决议题**: ${topicsResolved} 个`);
   lines.push(``);
 
-  if (highlights.length > 0) {
-    lines.push(`## 重要决策`);
+  if (favoriteDecisions.length > 0) {
+    lines.push(`## ⭐ 收藏的重要结论`);
     lines.push(``);
-    lines.push(...highlights);
-    lines.push(``);
-  }
-
-  if (Object.keys(projectSummary).length > 0) {
-    lines.push(`## 项目维度`);
-    lines.push(``);
-    Object.entries(projectSummary).forEach(([project, data]) => {
-      lines.push(`- **${project}**: ${data.posts} 条动态, ${data.decisions} 项决策`);
+    favoriteDecisions.forEach(d => {
+      lines.push(`- **${d.title}**：${d.conclusion.slice(0, 80)}${d.conclusion.length > 80 ? '...' : ''}`);
     });
     lines.push(``);
   }
 
-  if (decisionCount > 0) {
-    lines.push(`## 待跟进事项`);
+  if (projectData.length > 0) {
+    lines.push(`## 项目维度`);
     lines.push(``);
-    lines.push(`请各负责人关注决策执行进度，确保在截止日期前完成。`);
+    projectData.forEach(pd => {
+      lines.push(`### ${pd.project}`);
+      if (pd.posts.length > 0) {
+        lines.push(`- 本周动态：${pd.posts.length} 条`);
+      }
+      if (pd.topicsOpen.length > 0) {
+        lines.push(`- 讨论中议题：${pd.topicsOpen.length} 个`);
+      }
+      if (pd.topicsResolved.length > 0) {
+        lines.push(`- 已决议题：${pd.topicsResolved.length} 个`);
+      }
+      if (pd.decisions.length > 0) {
+        lines.push(`- 形成决策：${pd.decisions.length} 项`);
+      }
+      if (pd.overdueDecisions.length > 0) {
+        lines.push(`- ⚠️ 逾期事项：${pd.overdueDecisions.length} 项`);
+      }
+      lines.push(``);
+    });
   }
 
   return lines.join('\n');

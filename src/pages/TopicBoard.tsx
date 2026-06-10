@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TopicCard } from '../components/TopicCard';
 import { useStore } from '../store/useStore';
+import { projects } from '../utils/mockData';
 import { Plus, AlertTriangle, Filter, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 
@@ -18,6 +19,7 @@ const TopicBoard: React.FC = () => {
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [selectedProject, setSelectedProject] = useState('产品规划');
   const [options, setOptions] = useState(['', '']);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -48,10 +50,11 @@ const TopicBoard: React.FC = () => {
     e.preventDefault();
     const validOptions = options.filter(o => o.trim());
     if (title.trim() && description.trim() && validOptions.length >= 2) {
-      addTopic(title.trim(), description.trim(), validOptions);
+      addTopic(title.trim(), description.trim(), selectedProject, validOptions);
       setShowCreate(false);
       setTitle('');
       setDescription('');
+      setSelectedProject('产品规划');
       setOptions(['', '']);
     }
   };
@@ -126,15 +129,29 @@ const TopicBoard: React.FC = () => {
                 className="w-full px-4 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">详细描述</label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="背景信息、讨论目标、参考资料等..."
-                rows={3}
-                className="w-full px-4 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-none"
-              />
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 mb-1">所属项目</label>
+                <select
+                  value={selectedProject}
+                  onChange={(e) => setSelectedProject(e.target.value)}
+                  className="w-full px-4 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary bg-white"
+                >
+                  {projects.filter(p => p !== '全部').map(project => (
+                    <option key={project} value={project}>{project}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-neutral-700 mb-1">详细描述</label>
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="背景信息、讨论目标、参考资料等..."
+                  rows={2}
+                  className="w-full px-4 py-2.5 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-none"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-sm font-medium text-neutral-700 mb-2">投票选项</label>

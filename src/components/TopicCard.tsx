@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import type { Topic, User, Comment } from '../shared/types';
+import type { Topic, User as UserType, Comment } from '../shared/types';
 import { TagBadge } from './TagBadge';
 import { VoteProgress } from './VoteProgress';
 import { formatRelativeTime } from '../utils/dateUtils';
 import { useStore } from '../store/useStore';
-import { MessageCircle, AlertTriangle, CheckCircle, Clock, ChevronDown, ChevronUp, Send, UserCheck } from 'lucide-react';
+import { MessageCircle, AlertTriangle, CheckCircle, Clock, ChevronDown, ChevronUp, Send, UserCheck, Bell } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 interface TopicCardProps {
   topic: Topic;
-  author: User | undefined;
+  author: UserType | undefined;
   comments: Comment[];
   delay?: number;
 }
@@ -29,6 +29,7 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
   const [conclusion, setConclusion] = useState('');
   const [ownerId, setOwnerId] = useState(author?.id || '');
   const [deadline, setDeadline] = useState('');
+  const [reminderTime, setReminderTime] = useState('');
 
   const currentUserId = useStore(state => state.currentUserId);
   const users = useStore(state => state.users);
@@ -37,7 +38,6 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
   const resolveTopic = useStore(state => state.resolveTopic);
 
   const status = statusConfig[topic.status];
-  const StatusIcon = status.icon;
   const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
   const userVote = topic.options.findIndex(opt => opt.votes.includes(currentUserId));
   const topicComments = comments.filter(c => c.topicId === topic.id);
@@ -56,13 +56,16 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
 
   const handleResolve = () => {
     if (conclusion.trim() && ownerId && deadline) {
-      resolveTopic(topic.id, conclusion.trim(), ownerId, deadline);
+      resolveTopic(topic.id, conclusion.trim(), ownerId, deadline, reminderTime);
       setShowResolve(false);
       setConclusion('');
       setOwnerId('');
       setDeadline('');
+      setReminderTime('');
     }
   };
+
+  const isResolved = topic.status === 'resolved';
 
   return (
     <div
@@ -81,11 +84,12 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
                 <status.icon className="w-3 h-3" />
                 {status.label}
               </span>
+              <TagBadge type="project" value={topic.project} />
               <span className="text-xs text-neutral-400 flex items-center gap-1">
                 <Clock className="w-3 h-3" />
                 {formatRelativeTime(topic.createdAt)}
               </span>
-              {topic.daysStagnant >= 3 && topic.status !== 'resolved' && (
+              {topic.daysStagnant >= 3 && !isResolved && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-600">
                   <AlertTriangle className="w-3 h-3" />
                   停滞 {topic.daysStagnant} 天
@@ -102,25 +106,34 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
 
         <p className="text-neutral-600 text-sm mb-4 line-clamp-2">{topic.description}</p>
 
-        {totalVotes > 0 && (topic.status as string) !== 'resolved' && (
+        {!isResolved && (
           <div className="mb-4">
             <VoteProgress
               options={topic.options}
               selectedIndex={userVote >= 0 ? userVote : undefined}
               onVote={handleVote}
-              disabled={(topic.status as string) === 'resolved'}
+              disabled={isResolved}
             />
-            {(topic.status as string) !== 'resolved' && (
-              <div className="mt-2">
-                <input
-                  type="text"
-                  placeholder="补充你的意见（可选）..."
-                  value={voteComment}
-                  onChange={(e) => setVoteComment(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-                />
-              </div>
-            )}
+            <div className="mt-2">
+              <input
+                type="text"
+                placeholder="补充你的意见（可选）..."
+                value={voteComment}
+                onChange={(e) => setVoteComment(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+            </div>
+          </div>
+        )}
+
+        {isResolved && totalVotes > 0 && (
+          <div className="mb-4">
+            <VoteProgress
+              options={topic.options}
+              selectedIndex={userVote >= 0 ? userVote : undefined}
+              onVote={() => {}}
+              disabled={true}
+            />
           </div>
         )}
 
@@ -136,7 +149,7 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {topic.status !== 'resolved' && (
+            {!isResolved && (
               <button
                 onClick={() => setShowResolve(!showResolve)}
                 className="px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10 rounded-lg transition-colors"
@@ -182,7 +195,18 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
                 className="px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                placeholder="截止日期"
               />
+            </div>
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-neutral-400 flex-shrink-0" />
+              <input
+                type="datetime-local"
+                value={reminderTime}
+                onChange={(e) => setReminderTime(e.target.value)}
+                className="flex-1 px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+              <span className="text-xs text-neutral-400 whitespace-nowrap">到达提醒时间后发送通知</span>
             </div>
             <button
               onClick={handleResolve}
@@ -197,10 +221,10 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
 
       {expanded && (
         <div className="px-5 pb-5 border-t border-neutral-100 pt-4">
-          <h4 className="font-medium text-neutral-900 mb-3">补充意见</h4>
-          
+          <h4 className="font-medium text-neutral-900 mb-3">讨论与意见</h4>
+
           {topicComments.length > 0 ? (
-            <div className="space-y-3 mb-4 max-h-48 overflow-y-auto">
+            <div className="space-y-3 mb-4 max-h-64 overflow-y-auto">
               {topicComments.map(comment => {
                 const commentAuthor = users.find(u => u.id === comment.userId);
                 return (
@@ -222,26 +246,28 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
               })}
             </div>
           ) : (
-            <p className="text-sm text-neutral-400 text-center py-4 mb-4">暂无补充意见</p>
+            <p className="text-sm text-neutral-400 text-center py-4 mb-4">暂无讨论意见</p>
           )}
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              placeholder="发表你的意见..."
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && handleAddComment()}
-              className="flex-1 px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-            />
-            <button
-              onClick={handleAddComment}
-              disabled={!newComment.trim()}
-              className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </div>
+          {!isResolved && (
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="发表你的意见..."
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && handleAddComment()}
+                className="flex-1 px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+              <button
+                onClick={handleAddComment}
+                disabled={!newComment.trim()}
+                className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

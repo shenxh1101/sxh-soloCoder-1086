@@ -5,12 +5,17 @@ import { useStore } from '../store/useStore';
 
 export const Layout: React.FC = () => {
   const checkStagnantTopics = useStore(state => state.checkStagnantTopics);
+  const checkDeadlineReminders = useStore(state => state.checkDeadlineReminders);
 
   useEffect(() => {
     checkStagnantTopics();
-    const interval = setInterval(checkStagnantTopics, 60000);
+    checkDeadlineReminders();
+    const interval = setInterval(() => {
+      checkStagnantTopics();
+      checkDeadlineReminders();
+    }, 60000);
     return () => clearInterval(interval);
-  }, [checkStagnantTopics]);
+  }, [checkStagnantTopics, checkDeadlineReminders]);
 
   return (
     <div className="flex h-screen bg-warm-gray overflow-hidden">

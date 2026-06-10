@@ -3,8 +3,9 @@ import { PostCard } from '../components/PostCard';
 import { TagBadge } from '../components/TagBadge';
 import { useStore } from '../store/useStore';
 import { projects } from '../utils/mockData';
-import { Plus, Filter, Search } from 'lucide-react';
+import { Plus, Filter, Search, MessageCircle, FileCheck2, User as UserIcon } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { formatRelativeTime } from '../utils/dateUtils';
 
 type PriorityFilter = 'all' | 'low' | 'medium' | 'high' | 'urgent';
 
@@ -19,6 +20,8 @@ const FeedWall: React.FC = () => {
 
   const posts = useStore(state => state.posts);
   const users = useStore(state => state.users);
+  const topics = useStore(state => state.topics);
+  const decisions = useStore(state => state.decisions);
   const addPost = useStore(state => state.addPost);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -46,6 +49,14 @@ const FeedWall: React.FC = () => {
     acc[date].push(post);
     return acc;
   }, {} as Record<string, typeof posts>);
+
+  const projectTopics = projectFilter !== '全部'
+    ? topics.filter(t => t.project === projectFilter)
+    : [];
+
+  const projectDecisions = projectFilter !== '全部'
+    ? decisions.filter(d => d.project === projectFilter)
+    : [];
 
   return (
     <div className="space-y-6">
@@ -168,28 +179,102 @@ const FeedWall: React.FC = () => {
       )}
 
       {projectFilter !== '全部' ? (
-        <div className="space-y-8">
-          <div className="flex items-center gap-3">
-            <TagBadge type="project" value={projectFilter} className="text-sm px-3 py-1" />
-            <span className="text-sm text-neutral-500">共 {projectPosts.length} 条动态</span>
-          </div>
-          {Object.entries(groupedByDate).map(([date, datePosts]) => (
-            <div key={date} className="relative pl-8">
-              <div className="absolute left-3 top-2 w-3 h-3 rounded-full bg-primary" />
-              <div className="absolute left-[17px] top-5 bottom-0 w-px bg-neutral-200" />
-              <h3 className="text-sm font-medium text-neutral-500 mb-4">{date}</h3>
-              <div className="space-y-4">
-                {datePosts.map((post, idx) => (
-                  <PostCard
-                    key={post.id}
-                    post={post}
-                    author={users.find(u => u.id === post.userId)}
-                    delay={idx * 50}
-                  />
-                ))}
-              </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 space-y-8">
+            <div className="flex items-center gap-3">
+              <TagBadge type="project" value={projectFilter} className="text-sm px-3 py-1" />
+              <span className="text-sm text-neutral-500">共 {projectPosts.length} 条动态</span>
             </div>
-          ))}
+            {Object.entries(groupedByDate).map(([date, datePosts]) => (
+              <div key={date} className="relative pl-8">
+                <div className="absolute left-3 top-2 w-3 h-3 rounded-full bg-primary" />
+                <div className="absolute left-[17px] top-5 bottom-0 w-px bg-neutral-200" />
+                <h3 className="text-sm font-medium text-neutral-500 mb-4">{date}</h3>
+                <div className="space-y-4">
+                  {datePosts.map((post, idx) => (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      author={users.find(u => u.id === post.userId)}
+                      delay={idx * 50}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-6">
+            {projectTopics.length > 0 && (
+              <div className="bg-white rounded-xl border border-neutral-200 p-5 shadow-sm">
+                <h3 className="font-semibold text-neutral-900 mb-4 flex items-center gap-2">
+                  <MessageCircle className="w-4 h-4 text-primary" />
+                  相关议题
+                  <span className="text-xs font-normal text-neutral-400">({projectTopics.length})</span>
+                </h3>
+                <div className="space-y-3">
+                  {projectTopics.slice(0, 5).map(topic => {
+                    const author = users.find(u => u.id === topic.userId);
+                    return (
+                      <div key={topic.id} className="p-3 rounded-lg bg-neutral-50 hover:bg-neutral-100 transition-colors">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className={cn(
+                            'inline-block w-2 h-2 rounded-full',
+                            topic.status === 'open' ? 'bg-blue-500' :
+                            topic.status === 'voting' ? 'bg-purple-500' :
+                            topic.status === 'resolved' ? 'bg-sage' : 'bg-red-500'
+                          )} />
+                          <span className="text-sm font-medium text-neutral-800 line-clamp-1">{topic.title}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-neutral-500">
+                          <span>{author?.name}</span>
+                          <span>·</span>
+                          <span>{topic.options.reduce((s, o) => s + o.votes.length, 0)} 票</span>
+                          <span>·</span>
+                          <span>{formatRelativeTime(topic.lastActivityAt)}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {projectDecisions.length > 0 && (
+              <div className="bg-white rounded-xl border border-neutral-200 p-5 shadow-sm">
+                <h3 className="font-semibold text-neutral-900 mb-4 flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-primary" />
+                  相关决策
+                  <span className="text-xs font-normal text-neutral-400">({projectDecisions.length})</span>
+                </h3>
+                <div className="space-y-3">
+                  {projectDecisions.slice(0, 5).map(decision => {
+                    const owner = users.find(u => u.id === decision.ownerId);
+                    return (
+                      <div key={decision.id} className="p-3 rounded-lg bg-neutral-50 hover:bg-neutral-100 transition-colors">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className={cn(
+                            'inline-block w-2 h-2 rounded-full',
+                            decision.status === 'completed' ? 'bg-sage' :
+                            decision.status === 'overdue' ? 'bg-red-500' :
+                            decision.status === 'in-progress' ? 'bg-primary' : 'bg-neutral-300'
+                          )} />
+                          <span className="text-sm font-medium text-neutral-800 line-clamp-1">{decision.title}</span>
+                          {decision.isFavorite && <span className="text-yellow-500 text-xs">★</span>}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-neutral-500">
+                          <UserIcon className="w-3 h-3" />
+                          <span>{owner?.name}</span>
+                          <span>·</span>
+                          <span>{decision.status === 'completed' ? '已完成' : decision.status === 'overdue' ? '已逾期' : decision.status === 'in-progress' ? '进行中' : '待开始'}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-4">

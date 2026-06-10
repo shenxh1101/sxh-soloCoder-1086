@@ -3,7 +3,7 @@ import type { Decision, User as UserType } from '../shared/types';
 import { TagBadge } from './TagBadge';
 import { formatRelativeTime, formatDeadline } from '../utils/dateUtils';
 import { useStore } from '../store/useStore';
-import { Star, Calendar, User as UserIcon, Clock, ChevronDown, ChevronUp } from 'lucide-react';
+import { Star, Calendar, User as UserIcon, Clock, ChevronDown, ChevronUp, Bell } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 interface DecisionCardProps {
@@ -62,6 +62,12 @@ export const DecisionCard: React.FC<DecisionCardProps> = ({ decision, owner, del
                 <Calendar className="w-4 h-4" />
                 {deadlineInfo.text}
               </span>
+              {decision.reminderTime && !decision.reminderTime.startsWith('1970') && (
+                <span className="flex items-center gap-1">
+                  <Bell className="w-4 h-4" />
+                  提醒：{new Date(decision.reminderTime).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
               <span className="flex items-center gap-1">
                 <Clock className="w-4 h-4" />
                 {formatRelativeTime(decision.createdAt)}

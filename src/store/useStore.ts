@@ -1,8 +1,16 @@
 import { create } from 'zustand';
-import type { User, Post, Topic, Decision, Notification, Comment, Post as PostType } from '../shared/types';
+import type { User, Post, Topic, Decision, Notification, Comment, NotificationSettings } from '../shared/types';
 import { mockUsers, mockPosts, mockTopics, mockDecisions, mockNotifications, mockComments } from '../utils/mockData';
 import { loadFromStorage, saveToStorage, getCurrentUserId } from '../utils/storage';
 import { generateId, getDaysStagnant } from '../utils/dateUtils';
+
+const defaultNotificationSettings: NotificationSettings = {
+  mention: true,
+  'topic-update': true,
+  decision: true,
+  deadline: true,
+  stagnant: true,
+};
 
 interface StoreState {
   currentUserId: string;
@@ -12,25 +20,29 @@ interface StoreState {
   decisions: Decision[];
   notifications: Notification[];
   comments: Comment[];
-  
+  notificationSettings: NotificationSettings;
+
   getCurrentUser: () => User | undefined;
   getUserById: (id: string) => User | undefined;
-  
+
   addPost: (content: string, project: string, priority: Post['priority']) => void;
-  
-  addTopic: (title: string, description: string, options: string[]) => void;
+
+  addTopic: (title: string, description: string, project: string, options: string[]) => void;
   voteTopic: (topicId: string, optionIndex: number, comment: string) => void;
   addComment: (topicId: string, content: string) => void;
-  resolveTopic: (topicId: string, conclusion: string, ownerId: string, deadline: string) => void;
+  resolveTopic: (topicId: string, conclusion: string, ownerId: string, deadline: string, reminderTime: string) => void;
   checkStagnantTopics: () => void;
-  
+
   toggleFavorite: (decisionId: string) => void;
   updateDecisionStatus: (decisionId: string, status: Decision['status']) => void;
-  
+  checkDeadlineReminders: () => void;
+
   markNotificationRead: (notificationId: string) => void;
   markAllNotificationsRead: () => void;
   getUnreadCount: () => number;
-  
+  updateNotificationSettings: (settings: NotificationSettings) => void;
+  shouldNotify: (type: Notification['type'], userId: string) => boolean;
+
   updateCurrentUserFocus: (focus: string) => void;
 }
 
@@ -42,6 +54,7 @@ export const useStore = create<StoreState>((set, get) => ({
   decisions: loadFromStorage<Decision[]>('decisions', mockDecisions),
   notifications: loadFromStorage<Notification[]>('notifications', mockNotifications),
   comments: loadFromStorage<Comment[]>('comments', mockComments),
+  notificationSettings: loadFromStorage<NotificationSettings>('notificationSettings', defaultNotificationSettings),
 
   getCurrentUser: () => {
     const { currentUserId, users } = get();
@@ -67,14 +80,15 @@ export const useStore = create<StoreState>((set, get) => ({
     saveToStorage('posts', updatedPosts);
   },
 
-  addTopic: (title, description, options) => {
-    const { currentUserId, topics, notifications, users } = get();
+  addTopic: (title, description, project, options) => {
+    const { currentUserId, topics, notifications, users, notificationSettings } = get();
     const now = new Date().toISOString();
     const newTopic: Topic = {
       id: `topic_${generateId()}`,
       userId: currentUserId,
       title,
       description,
+      project,
       status: 'open',
       options: options.map(text => ({ text, votes: [] })),
       createdAt: now,
@@ -82,44 +96,52 @@ export const useStore = create<StoreState>((set, get) => ({
       daysStagnant: 0,
     };
     const updatedTopics = [newTopic, ...topics];
-    
+
     const currentUser = users.find(u => u.id === currentUserId);
     const newNotifications: Notification[] = users
-      .filter(u => u.id !== currentUserId)
+      .filter(u => u.id !== currentUserId && notificationSettings['topic-update'])
       .map(u => ({
         id: `notif_${generateId()}`,
         userId: u.id,
-        type: 'topic-update',
+        type: 'topic-update' as const,
         title: `${currentUser?.name || '有人'} 创建了新议题`,
         content: `"${title}" 需要大家的意见和投票。`,
         relatedId: newTopic.id,
         isRead: false,
         createdAt: now,
       }));
-    
+
     const updatedNotifications = [...newNotifications, ...notifications];
-    
+
     set({ topics: updatedTopics, notifications: updatedNotifications });
     saveToStorage('topics', updatedTopics);
     saveToStorage('notifications', updatedNotifications);
   },
 
   voteTopic: (topicId, optionIndex, comment) => {
-    const { currentUserId, topics, comments, notifications, users } = get();
+    const { currentUserId, topics, comments, notifications, users, notificationSettings } = get();
     const now = new Date().toISOString();
-    
+
     const updatedTopics = topics.map(topic => {
       if (topic.id !== topicId) return topic;
-      
+
+      const previousVoteIndex = topic.options.findIndex(opt => opt.votes.includes(currentUserId));
+      const isChangingVote = previousVoteIndex >= 0 && previousVoteIndex !== optionIndex;
+      const isSameOption = previousVoteIndex === optionIndex;
+
+      if (isSameOption) return { ...topic, lastActivityAt: now, daysStagnant: 0 };
+
       const newOptions = topic.options.map((opt, idx) => {
-        if (idx !== optionIndex) return opt;
-        const hasVoted = opt.votes.includes(currentUserId);
-        return {
-          ...opt,
-          votes: hasVoted
-            ? opt.votes.filter(v => v !== currentUserId)
-            : [...opt.votes, currentUserId],
-        };
+        let votes = [...opt.votes];
+        if (isChangingVote) {
+          votes = votes.filter(v => v !== currentUserId);
+        }
+        if (idx === optionIndex) {
+          if (!votes.includes(currentUserId)) {
+            votes.push(currentUserId);
+          }
+        }
+        return { ...opt, votes };
       });
 
       const totalVotes = newOptions.reduce((sum, opt) => sum + opt.votes.length, 0);
@@ -136,11 +158,13 @@ export const useStore = create<StoreState>((set, get) => ({
 
     let updatedComments = comments;
     if (comment.trim()) {
+      const topic = topics.find(t => t.id === topicId);
+      const selectedOption = topic?.options[optionIndex];
       const newComment: Comment = {
         id: `comment_${generateId()}`,
         topicId,
         userId: currentUserId,
-        content: comment,
+        content: `【投给"${selectedOption?.text || ''}"】${comment}`,
         createdAt: now,
       };
       updatedComments = [...comments, newComment];
@@ -148,7 +172,7 @@ export const useStore = create<StoreState>((set, get) => ({
 
     const topic = topics.find(t => t.id === topicId);
     const voter = users.find(u => u.id === currentUserId);
-    if (topic && topic.userId !== currentUserId) {
+    if (topic && topic.userId !== currentUserId && notificationSettings['topic-update']) {
       const newNotification: Notification = {
         id: `notif_${generateId()}`,
         userId: topic.userId,
@@ -170,9 +194,9 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   addComment: (topicId, content) => {
-    const { currentUserId, comments, topics, notifications, users } = get();
+    const { currentUserId, comments, topics, notifications, users, notificationSettings } = get();
     const now = new Date().toISOString();
-    
+
     const newComment: Comment = {
       id: `comment_${generateId()}`,
       topicId,
@@ -189,7 +213,7 @@ export const useStore = create<StoreState>((set, get) => ({
 
     const topic = topics.find(t => t.id === topicId);
     const commenter = users.find(u => u.id === currentUserId);
-    if (topic && topic.userId !== currentUserId) {
+    if (topic && topic.userId !== currentUserId && notificationSettings['topic-update']) {
       const newNotification: Notification = {
         id: `notif_${generateId()}`,
         userId: topic.userId,
@@ -210,10 +234,10 @@ export const useStore = create<StoreState>((set, get) => ({
     saveToStorage('topics', updatedTopics);
   },
 
-  resolveTopic: (topicId, conclusion, ownerId, deadline) => {
-    const { topics, decisions, notifications, users } = get();
+  resolveTopic: (topicId, conclusion, ownerId, deadline, reminderTime) => {
+    const { topics, decisions, notifications, users, notificationSettings } = get();
     const now = new Date().toISOString();
-    
+
     const updatedTopics = topics.map(topic => {
       if (topic.id !== topicId) return topic;
       return { ...topic, status: 'resolved' as const, lastActivityAt: now };
@@ -226,8 +250,9 @@ export const useStore = create<StoreState>((set, get) => ({
       ownerId,
       title: topic?.title || '新决策',
       conclusion,
-      project: '产品规划',
+      project: topic?.project || '产品规划',
       deadline,
+      reminderTime,
       status: 'pending',
       isFavorite: false,
       createdAt: now,
@@ -235,8 +260,10 @@ export const useStore = create<StoreState>((set, get) => ({
     const updatedDecisions = [newDecision, ...decisions];
 
     const owner = users.find(u => u.id === ownerId);
-    const newNotifications: Notification[] = [
-      {
+    const newNotifications: Notification[] = [];
+
+    if (notificationSettings.decision) {
+      newNotifications.push({
         id: `notif_${generateId()}`,
         userId: ownerId,
         type: 'decision',
@@ -245,20 +272,23 @@ export const useStore = create<StoreState>((set, get) => ({
         relatedId: newDecision.id,
         isRead: false,
         createdAt: now,
-      },
-      ...users
-        .filter(u => u.id !== ownerId)
-        .map(u => ({
+      });
+    }
+
+    users
+      .filter(u => u.id !== ownerId && notificationSettings.decision)
+      .forEach(u => {
+        newNotifications.push({
           id: `notif_${generateId()}`,
           userId: u.id,
-          type: 'decision' as const,
+          type: 'decision',
           title: '新决策已形成',
           content: `"${newDecision.title}" 已决议，负责人：${owner?.name}。`,
           relatedId: newDecision.id,
           isRead: false,
           createdAt: now,
-        })),
-    ];
+        });
+      });
 
     const updatedNotifications = [...newNotifications, ...notifications];
 
@@ -269,7 +299,7 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   checkStagnantTopics: () => {
-    const { topics, notifications, users } = get();
+    const { topics, notifications, users, notificationSettings } = get();
     const now = new Date().toISOString();
     const stagnantThreshold = 3;
 
@@ -278,12 +308,11 @@ export const useStore = create<StoreState>((set, get) => ({
 
     updatedTopics = updatedTopics.map(topic => {
       if (topic.status === 'resolved') return topic;
-      
+
       const daysStagnant = getDaysStagnant(topic.lastActivityAt);
       const shouldNotify = daysStagnant >= stagnantThreshold && topic.daysStagnant < stagnantThreshold;
-      
-      if (shouldNotify) {
-        const creator = users.find(u => u.id === topic.userId);
+
+      if (shouldNotify && notificationSettings.stagnant) {
         newNotifications.push({
           id: `notif_${generateId()}`,
           userId: topic.userId,
@@ -325,16 +354,16 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   updateDecisionStatus: (decisionId, status) => {
-    const { decisions, notifications, currentUserId, users } = get();
+    const { decisions, notifications, currentUserId, users, notificationSettings } = get();
     const now = new Date().toISOString();
-    
+
     const updatedDecisions = decisions.map(d => {
       if (d.id !== decisionId) return d;
       return { ...d, status };
     });
 
     const decision = decisions.find(d => d.id === decisionId);
-    if (decision && decision.ownerId !== currentUserId) {
+    if (decision && decision.ownerId !== currentUserId && notificationSettings.decision) {
       const updater = users.find(u => u.id === currentUserId);
       const newNotification: Notification = {
         id: `notif_${generateId()}`,
@@ -352,8 +381,87 @@ export const useStore = create<StoreState>((set, get) => ({
     } else {
       set({ decisions: updatedDecisions });
     }
-    
+
     saveToStorage('decisions', updatedDecisions);
+  },
+
+  checkDeadlineReminders: () => {
+    const { decisions, notifications, users, notificationSettings } = get();
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    const newNotifications: Notification[] = [];
+    const updatedDecisions = decisions.map(d => {
+      if (d.status === 'completed') return d;
+
+      const deadline = new Date(d.deadline);
+      const reminderTime = d.reminderTime ? new Date(d.reminderTime) : null;
+      const diffDays = Math.ceil((deadline.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+
+      let newStatus = d.status;
+      if (diffDays < 0 && d.status !== 'overdue') {
+        newStatus = 'overdue';
+      }
+
+      const reminderTriggered = reminderTime
+        ? now >= reminderTime && !d.reminderTime.startsWith('1970')
+        : diffDays <= 3 && diffDays >= 0;
+
+      const alreadyNotified = notifications.some(
+        n => n.relatedId === d.id && n.type === 'deadline' &&
+          new Date(n.createdAt).toDateString() === now.toDateString()
+      );
+
+      if (reminderTriggered && !alreadyNotified && notificationSettings.deadline) {
+        const owner = users.find(u => u.id === d.ownerId);
+        if (diffDays < 0) {
+          newNotifications.push({
+            id: `notif_${generateId()}`,
+            userId: d.ownerId,
+            type: 'deadline',
+            title: '决策已逾期',
+            content: `"${d.title}" 已逾期 ${Math.abs(diffDays)} 天，负责人：${owner?.name}，请尽快处理。`,
+            relatedId: d.id,
+            isRead: false,
+            createdAt: nowIso,
+          });
+        } else if (diffDays === 0) {
+          newNotifications.push({
+            id: `notif_${generateId()}`,
+            userId: d.ownerId,
+            type: 'deadline',
+            title: '决策今天截止',
+            content: `"${d.title}" 今天截止，负责人：${owner?.name}，请确认进度。`,
+            relatedId: d.id,
+            isRead: false,
+            createdAt: nowIso,
+          });
+        } else {
+          newNotifications.push({
+            id: `notif_${generateId()}`,
+            userId: d.ownerId,
+            type: 'deadline',
+            title: '决策截止日期临近',
+            content: `"${d.title}" 还剩 ${diffDays} 天截止，负责人：${owner?.name}，请关注进度。`,
+            relatedId: d.id,
+            isRead: false,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      return { ...d, status: newStatus };
+    });
+
+    if (newNotifications.length > 0) {
+      const updatedNotifications = [...newNotifications, ...notifications];
+      set({ decisions: updatedDecisions, notifications: updatedNotifications });
+      saveToStorage('decisions', updatedDecisions);
+      saveToStorage('notifications', updatedNotifications);
+    } else {
+      set({ decisions: updatedDecisions });
+      saveToStorage('decisions', updatedDecisions);
+    }
   },
 
   markNotificationRead: (notificationId) => {
@@ -377,8 +485,20 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   getUnreadCount: () => {
-    const { notifications, currentUserId } = get();
-    return notifications.filter(n => n.userId === currentUserId && !n.isRead).length;
+    const { notifications, currentUserId, notificationSettings } = get();
+    return notifications.filter(n =>
+      n.userId === currentUserId && !n.isRead && notificationSettings[n.type]
+    ).length;
+  },
+
+  updateNotificationSettings: (settings) => {
+    set({ notificationSettings: settings });
+    saveToStorage('notificationSettings', settings);
+  },
+
+  shouldNotify: (type, userId) => {
+    const { notificationSettings } = get();
+    return notificationSettings[type];
   },
 
   updateCurrentUserFocus: (focus) => {

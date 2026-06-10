@@ -28,6 +28,7 @@ export interface Topic {
   userId: string;
   title: string;
   description: string;
+  project: string;
   status: 'open' | 'voting' | 'resolved' | 'stagnant';
   options: TopicOption[];
   createdAt: string;
@@ -60,12 +61,21 @@ export interface Decision {
   conclusion: string;
   project: string;
   deadline: string;
+  reminderTime: string;
   status: 'pending' | 'in-progress' | 'completed' | 'overdue';
   isFavorite: boolean;
   createdAt: string;
 }
 
 export type NotificationType = 'mention' | 'topic-update' | 'decision' | 'deadline' | 'stagnant';
+
+export interface NotificationSettings {
+  mention: boolean;
+  'topic-update': boolean;
+  decision: boolean;
+  deadline: boolean;
+  stagnant: boolean;
+}
 
 export interface Notification {
   id: string;
@@ -78,13 +88,24 @@ export interface Notification {
   createdAt: string;
 }
 
+export interface ProjectWeeklyData {
+  project: string;
+  posts: Post[];
+  topicsOpen: Topic[];
+  topicsResolved: Topic[];
+  decisions: Decision[];
+  overdueDecisions: Decision[];
+}
+
 export interface WeeklyReport {
   weekStart: string;
   weekEnd: string;
   decisions: Decision[];
   posts: Post[];
-  topicsResolved: number;
   topicsCreated: number;
+  topicsResolved: number;
+  favoriteDecisions: Decision[];
+  projectData: ProjectWeeklyData[];
   summary: string;
 }
 

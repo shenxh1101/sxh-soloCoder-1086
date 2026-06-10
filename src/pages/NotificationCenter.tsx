@@ -3,7 +3,7 @@ import { NotificationItem } from '../components/NotificationItem';
 import { useStore } from '../store/useStore';
 import { Bell, CheckCheck, Filter, Search, AtSign, MessageSquare, FileCheck2, Clock, AlertTriangle } from 'lucide-react';
 import { cn } from '../lib/utils';
-import type { NotificationType } from '../shared/types';
+import type { NotificationType, NotificationSettings } from '../shared/types';
 
 type FilterType = 'all' | NotificationType;
 
@@ -23,15 +23,17 @@ const NotificationCenter: React.FC = () => {
 
   const currentUserId = useStore(state => state.currentUserId);
   const notifications = useStore(state => state.notifications);
+  const notificationSettings = useStore(state => state.notificationSettings);
   const markAllNotificationsRead = useStore(state => state.markAllNotificationsRead);
+  const updateNotificationSettings = useStore(state => state.updateNotificationSettings);
 
   const myNotifications = notifications
-    .filter(n => n.userId === currentUserId)
+    .filter(n => n.userId === currentUserId && notificationSettings[n.type])
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const filteredNotifications = myNotifications
     .filter(n => typeFilter === 'all' || n.type === typeFilter)
-    .filter(n => 
+    .filter(n =>
       readFilter === 'all' ? true :
       readFilter === 'unread' ? !n.isRead : n.isRead
     )
@@ -58,6 +60,11 @@ const NotificationCenter: React.FC = () => {
     acc[group].push(n);
     return acc;
   }, {} as Record<string, typeof myNotifications>);
+
+  const handleToggleSetting = (key: keyof NotificationSettings) => {
+    const updated = { ...notificationSettings, [key]: !notificationSettings[key] };
+    updateNotificationSettings(updated);
+  };
 
   return (
     <div className="space-y-6">
@@ -119,6 +126,7 @@ const NotificationCenter: React.FC = () => {
         <div className="flex border-b border-neutral-100 overflow-x-auto">
           {Object.entries(typeConfig).map(([key, config]) => {
             const Icon = config.icon;
+            const isDisabled = key !== 'all' && !notificationSettings[key as keyof NotificationSettings];
             const count = key === 'all' ? myNotifications.length : (typeCounts[key] || 0);
             return (
               <button
@@ -126,6 +134,7 @@ const NotificationCenter: React.FC = () => {
                 onClick={() => setTypeFilter(key as FilterType)}
                 className={cn(
                   'flex items-center gap-2 px-5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                  isDisabled && 'opacity-40',
                   typeFilter === key
                     ? 'border-primary text-primary'
                     : 'border-transparent text-neutral-500 hover:text-neutral-700 hover:bg-neutral-50'
@@ -178,22 +187,30 @@ const NotificationCenter: React.FC = () => {
           <div className="space-y-3">
             {Object.entries(typeConfig).filter(([k]) => k !== 'all').map(([key, config]) => {
               const Icon = config.icon;
+              const settingKey = key as keyof NotificationSettings;
+              const isEnabled = notificationSettings[settingKey];
               return (
                 <label key={key} className="flex items-center justify-between p-3 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer">
                   <div className="flex items-center gap-3">
-                    <div className="p-2 bg-neutral-100 rounded-lg">
-                      <Icon className="w-4 h-4 text-neutral-600" />
+                    <div className={cn('p-2 rounded-lg', isEnabled ? 'bg-primary/10' : 'bg-neutral-100')}>
+                      <Icon className={cn('w-4 h-4', isEnabled ? 'text-primary' : 'text-neutral-400')} />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-neutral-800">{config.label}</p>
-                      <p className="text-xs text-neutral-500">接收此类通知</p>
+                      <p className="text-xs text-neutral-500">{isEnabled ? '已开启' : '已关闭'}</p>
                     </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    defaultChecked
-                    className="w-5 h-5 rounded border-neutral-300 text-primary focus:ring-primary/20"
-                  />
+                  <div className={cn(
+                    'relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer',
+                    isEnabled ? 'bg-primary' : 'bg-neutral-300'
+                  )}
+                    onClick={() => handleToggleSetting(settingKey)}
+                  >
+                    <span className={cn(
+                      'inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm',
+                      isEnabled ? 'translate-x-6' : 'translate-x-1'
+                    )} />
+                  </div>
                 </label>
               );
             })}
@@ -224,6 +241,24 @@ const NotificationCenter: React.FC = () => {
               <p className="text-xs text-neutral-500 mt-2 text-right">
                 阅读率: {myNotifications.length > 0 ? Math.round(((myNotifications.length - unreadCount) / myNotifications.length) * 100) : 0}%
               </p>
+            </div>
+            <div className="pt-4 mt-2 border-t border-neutral-100">
+              <p className="text-xs text-neutral-500 mb-2">关闭的提醒类型不再显示通知</p>
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(notificationSettings).map(([key, enabled]) => {
+                  if (enabled) return null;
+                  const config = typeConfig[key as FilterType];
+                  if (!config) return null;
+                  return (
+                    <span key={key} className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-neutral-100 text-neutral-500 rounded-full line-through">
+                      {config.label}
+                    </span>
+                  );
+                })}
+                {Object.values(notificationSettings).every(v => v) && (
+                  <span className="text-xs text-neutral-400">所有提醒类型均已开启</span>
+                )}
+              </div>
             </div>
           </div>
         </div>
