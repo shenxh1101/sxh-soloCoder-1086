@@ -101,6 +101,15 @@ export interface ProjectWeeklyData {
   allOverdueDecisions: Decision[];
 }
 
+export interface OwnerWeeklyData {
+  ownerId: string;
+  posts: Post[];
+  topics: Topic[];
+  decisions: Decision[];
+  newOverdueDecisions: Decision[];
+  allOverdueDecisions: Decision[];
+}
+
 export interface WeeklyReport {
   weekRange: string;
   weekStart: string;
@@ -111,6 +120,7 @@ export interface WeeklyReport {
   totalDecisions: number;
   totalOverdue: number;
   projects: Record<string, ProjectWeeklyData>;
+  ownerGroups: Record<string, OwnerWeeklyData>;
   topPicks: { id: string; title: string; summary: string; project: string; createdAt: string }[];
 }
 
@@ -165,6 +175,18 @@ export interface VoteImpactAnalysis {
   decisionTitle?: string;
 }
 
+export interface RetrospectiveActionItem {
+  id: string;
+  type: 'risk' | 'followup' | 'suggestion';
+  title: string;
+  description: string;
+  relatedType: 'decision' | 'topic';
+  relatedId: string;
+  relatedTitle: string;
+  suggestedOwnerId?: string;
+  priority: 'high' | 'medium' | 'low';
+}
+
 export interface ProjectRetrospective {
   project: string;
   duration: {
@@ -198,6 +220,7 @@ export interface ProjectRetrospective {
     };
   };
   keyMilestones: TimelineEvent[];
+  actionItems: RetrospectiveActionItem[];
   participants: {
     userId: string;
     postCount: number;

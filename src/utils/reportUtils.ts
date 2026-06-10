@@ -1,8 +1,8 @@
 import type {
-  Decision, Post, Topic, WeeklyReport, ProjectWeeklyData, User,
+  Decision, Post, Topic, WeeklyReport, ProjectWeeklyData, OwnerWeeklyData, User,
   ProjectRetrospective, WeeklyReportTemplate
 } from '../shared/types';
-import { getWeekRange } from './dateUtils';
+import { getWeekRange, generateId } from './dateUtils';
 
 export const generateWeeklyReport = (
   decisions: Decision[],
@@ -18,13 +18,8 @@ export const generateWeeklyReport = (
   const weekEnd = end.toISOString();
 
   const sections = template?.sections || {
-    topPicks: true,
-    posts: true,
-    topics: true,
-    decisions: true,
-    newOverdue: true,
-    allOverdue: true,
-    overview: true,
+    topPicks: true, posts: true, topics: true, decisions: true,
+    newOverdue: true, allOverdue: true, overview: true,
   };
 
   const weekDecisions = decisions.filter(d => {
@@ -62,10 +57,14 @@ export const generateWeeklyReport = (
   allOverdueDecisions.forEach(d => allProjects.add(d.project));
 
   let projectNames = Array.from(allProjects);
-  if (selectedProjects && selectedProjects.length > 0) {
-    projectNames = projectNames.filter(p => selectedProjects.includes(p));
-  } else if (template?.selectedProjects && template.selectedProjects.length > 0) {
-    projectNames = projectNames.filter(p => template.selectedProjects.includes(p));
+  const effectiveSelectedProjects = selectedProjects && selectedProjects.length > 0
+    ? selectedProjects
+    : template?.selectedProjects && template.selectedProjects.length > 0
+      ? template.selectedProjects
+      : null;
+
+  if (effectiveSelectedProjects) {
+    projectNames = projectNames.filter(p => effectiveSelectedProjects.includes(p));
   }
 
   const projects: Record<string, ProjectWeeklyData> = {};
@@ -79,10 +78,39 @@ export const generateWeeklyReport = (
     };
   });
 
+  const ownerGroups: Record<string, OwnerWeeklyData> = {};
+  const ownerIds = new Set<string>();
+  weekDecisions.forEach(d => ownerIds.add(d.ownerId));
+  weekPosts.forEach(p => ownerIds.add(p.userId));
+  weekTopicsResolved.forEach(t => {
+    t.options.forEach(opt => opt.votes.forEach(v => ownerIds.add(v)));
+  });
+  newOverdueDecisions.forEach(d => ownerIds.add(d.ownerId));
+  allOverdueDecisions.forEach(d => ownerIds.add(d.ownerId));
+
+  ownerIds.forEach(ownerId => {
+    const ownerPosts = sections.posts ? weekPosts.filter(p => p.userId === ownerId) : [];
+    const ownerTopics = sections.topics ? weekTopicsResolved.filter(t =>
+      t.options.some(opt => opt.votes.includes(ownerId))
+    ) : [];
+    const ownerDecisions = sections.decisions ? weekDecisions.filter(d => d.ownerId === ownerId) : [];
+    const ownerNewOverdue = sections.newOverdue ? newOverdueDecisions.filter(d => d.ownerId === ownerId) : [];
+    const ownerAllOverdue = sections.allOverdue ? allOverdueDecisions.filter(d => d.ownerId === ownerId) : [];
+
+    ownerGroups[ownerId] = {
+      ownerId,
+      posts: ownerPosts,
+      topics: ownerTopics,
+      decisions: ownerDecisions,
+      newOverdueDecisions: ownerNewOverdue,
+      allOverdueDecisions: ownerAllOverdue,
+    };
+  });
+
   let topPicks: WeeklyReport['topPicks'] = [];
   if (sections.topPicks) {
-    const filteredDecisions = selectedProjects && selectedProjects.length > 0
-      ? weekDecisions.filter(d => selectedProjects.includes(d.project))
+    const filteredDecisions = effectiveSelectedProjects
+      ? weekDecisions.filter(d => effectiveSelectedProjects.includes(d.project))
       : weekDecisions;
     topPicks = filteredDecisions
       .filter(d => d.isFavorite)
@@ -106,8 +134,85 @@ export const generateWeeklyReport = (
     totalDecisions: sections.decisions ? weekDecisions.length : 0,
     totalOverdue: sections.allOverdue ? allOverdueDecisions.length : 0,
     projects,
+    ownerGroups,
     topPicks,
   };
+};
+
+const renderDataSection = (
+  lines: string[],
+  data: ProjectWeeklyData | OwnerWeeklyData,
+  users: User[],
+  sections: WeeklyReportTemplate['sections'],
+  includeOverdueDetails: boolean,
+  isOwnerGroup?: boolean
+): void => {
+  if (sections.posts && data.posts.length > 0) {
+    lines.push(`### 📝 本周动态`);
+    data.posts.forEach(post => {
+      const author = users.find(u => u.id === post.userId);
+      const date = new Date(post.createdAt).toLocaleDateString('zh-CN');
+      lines.push(`- **[${date}] ${author?.name}** (${post.priority}): ${post.content}`);
+    });
+    lines.push('');
+  }
+
+  if (sections.topics && data.topics.length > 0) {
+    lines.push(`### 💬 议题进展`);
+    data.topics.forEach(topic => {
+      const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
+      lines.push(`- **${topic.title}** (${totalVotes} 票, ${topic.status})`);
+    });
+    lines.push('');
+  }
+
+  if (sections.decisions && data.decisions.length > 0) {
+    lines.push(`### ✅ 形成的决策`);
+    data.decisions.forEach(decision => {
+      const owner = users.find(u => u.id === decision.ownerId);
+      const deadline = new Date(decision.deadline).toLocaleDateString('zh-CN');
+      lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 截止: ${deadline})`);
+      lines.push(`  ${decision.conclusion}`);
+    });
+    lines.push('');
+  }
+
+  if (sections.newOverdue && data.newOverdueDecisions.length > 0) {
+    lines.push(`### 🚨 本周新逾期`);
+    data.newOverdueDecisions.forEach(decision => {
+      const owner = users.find(u => u.id === decision.ownerId);
+      const daysOverdue = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+      lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 逾期 ${daysOverdue} 天)`);
+      if (includeOverdueDetails) {
+        lines.push(`  结论: ${decision.conclusion}`);
+      }
+    });
+    lines.push('');
+  }
+
+  if (sections.allOverdue && data.allOverdueDecisions.length > 0) {
+    lines.push(`### ⚠️ 仍未处理的历史逾期`);
+    data.allOverdueDecisions.forEach(decision => {
+      const owner = users.find(u => u.id === decision.ownerId);
+      const daysOverdue = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+      lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 逾期 ${daysOverdue} 天)`);
+      if (includeOverdueDetails) {
+        lines.push(`  结论: ${decision.conclusion}`);
+      }
+    });
+    lines.push('');
+  }
+
+  const hasAny =
+    (sections.posts && data.posts.length > 0) ||
+    (sections.topics && data.topics.length > 0) ||
+    (sections.decisions && data.decisions.length > 0) ||
+    (sections.newOverdue && data.newOverdueDecisions.length > 0) ||
+    (sections.allOverdue && data.allOverdueDecisions.length > 0);
+  if (!hasAny) {
+    lines.push(`*${isOwnerGroup ? '该负责人本周暂无更新' : '本周该项目暂无更新'}*`);
+    lines.push('');
+  }
 };
 
 export const buildExportMarkdown = (
@@ -117,15 +222,11 @@ export const buildExportMarkdown = (
 ): string => {
   const lines: string[] = [];
   const sections = template?.sections || {
-    topPicks: true,
-    posts: true,
-    topics: true,
-    decisions: true,
-    newOverdue: true,
-    allOverdue: true,
-    overview: true,
+    topPicks: true, posts: true, topics: true, decisions: true,
+    newOverdue: true, allOverdue: true, overview: true,
   };
   const includeOverdueDetails = template?.includeOverdueDetails ?? true;
+  const groupBy = template?.groupBy || 'project';
 
   lines.push(`# 周报 ${report.weekRange}`);
   lines.push('');
@@ -141,77 +242,20 @@ export const buildExportMarkdown = (
     });
   }
 
-  Object.entries(report.projects).forEach(([projectName, data]) => {
-    lines.push(`## ${projectName}`);
-    lines.push('');
-
-    if (sections.posts && data.posts.length > 0) {
-      lines.push(`### 📝 本周动态`);
-      data.posts.forEach(post => {
-        const author = users.find(u => u.id === post.userId);
-        const date = new Date(post.createdAt).toLocaleDateString('zh-CN');
-        lines.push(`- **[${date}] ${author?.name}** (${post.priority}): ${post.content}`);
-      });
+  if (groupBy === 'owner') {
+    Object.entries(report.ownerGroups).forEach(([ownerId, data]) => {
+      const owner = users.find(u => u.id === ownerId);
+      lines.push(`## ${owner?.name || '未知'}`);
       lines.push('');
-    }
-
-    if (sections.topics && data.topics.length > 0) {
-      lines.push(`### 💬 议题进展`);
-      data.topics.forEach(topic => {
-        const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
-        lines.push(`- **${topic.title}** (${totalVotes} 票, ${topic.status})`);
-      });
+      renderDataSection(lines, data, users, sections, includeOverdueDetails, true);
+    });
+  } else {
+    Object.entries(report.projects).forEach(([projectName, data]) => {
+      lines.push(`## ${projectName}`);
       lines.push('');
-    }
-
-    if (sections.decisions && data.decisions.length > 0) {
-      lines.push(`### ✅ 形成的决策`);
-      data.decisions.forEach(decision => {
-        const owner = users.find(u => u.id === decision.ownerId);
-        const deadline = new Date(decision.deadline).toLocaleDateString('zh-CN');
-        lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 截止: ${deadline})`);
-        lines.push(`  ${decision.conclusion}`);
-      });
-      lines.push('');
-    }
-
-    if (sections.newOverdue && data.newOverdueDecisions.length > 0) {
-      lines.push(`### 🚨 本周新逾期`);
-      data.newOverdueDecisions.forEach(decision => {
-        const owner = users.find(u => u.id === decision.ownerId);
-        const daysOverdue = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
-        lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 逾期 ${daysOverdue} 天)`);
-        if (includeOverdueDetails) {
-          lines.push(`  结论: ${decision.conclusion}`);
-        }
-      });
-      lines.push('');
-    }
-
-    if (sections.allOverdue && data.allOverdueDecisions.length > 0) {
-      lines.push(`### ⚠️ 仍未处理的历史逾期`);
-      data.allOverdueDecisions.forEach(decision => {
-        const owner = users.find(u => u.id === decision.ownerId);
-        const daysOverdue = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
-        lines.push(`- **${decision.title}** (负责人: ${owner?.name}, 逾期 ${daysOverdue} 天)`);
-        if (includeOverdueDetails) {
-          lines.push(`  结论: ${decision.conclusion}`);
-        }
-      });
-      lines.push('');
-    }
-
-    const hasAny =
-      (sections.posts && data.posts.length > 0) ||
-      (sections.topics && data.topics.length > 0) ||
-      (sections.decisions && data.decisions.length > 0) ||
-      (sections.newOverdue && data.newOverdueDecisions.length > 0) ||
-      (sections.allOverdue && data.allOverdueDecisions.length > 0);
-    if (!hasAny) {
-      lines.push(`*本周该项目暂无更新*`);
-      lines.push('');
-    }
-  });
+      renderDataSection(lines, data, users, sections, includeOverdueDetails, false);
+    });
+  }
 
   if (sections.overview) {
     lines.push(`## 本周数据概览`);
@@ -351,6 +395,53 @@ export const buildProjectRetrospectiveMarkdown = (
       lines.push(`  - ${event.content}`);
     });
     lines.push('');
+  }
+
+  if (retrospective.actionItems.length > 0) {
+    lines.push(`## 🔧 行动项`);
+    lines.push('');
+
+    const risks = retrospective.actionItems.filter(a => a.type === 'risk');
+    const followups = retrospective.actionItems.filter(a => a.type === 'followup');
+    const suggestions = retrospective.actionItems.filter(a => a.type === 'suggestion');
+
+    if (risks.length > 0) {
+      lines.push(`### ⚠️ 风险项`);
+      lines.push('');
+      risks.forEach(item => {
+        const owner = item.suggestedOwnerId ? users.find(u => u.id === item.suggestedOwnerId) : null;
+        lines.push(`- **[${item.priority === 'high' ? '高' : item.priority === 'medium' ? '中' : '低'}] ${item.title}**`);
+        lines.push(`  - ${item.description}`);
+        if (owner) lines.push(`  - 建议负责人：${owner.name}`);
+        lines.push(`  - 关联：${item.relatedType === 'decision' ? '决策' : '议题'}「${item.relatedTitle}」`);
+      });
+      lines.push('');
+    }
+
+    if (followups.length > 0) {
+      lines.push(`### 📋 待跟进事项`);
+      lines.push('');
+      followups.forEach(item => {
+        const owner = item.suggestedOwnerId ? users.find(u => u.id === item.suggestedOwnerId) : null;
+        lines.push(`- **[${item.priority === 'high' ? '高' : item.priority === 'medium' ? '中' : '低'}] ${item.title}**`);
+        lines.push(`  - ${item.description}`);
+        if (owner) lines.push(`  - 建议负责人：${owner.name}`);
+        lines.push(`  - 关联：${item.relatedType === 'decision' ? '决策' : '议题'}「${item.relatedTitle}」`);
+      });
+      lines.push('');
+    }
+
+    if (suggestions.length > 0) {
+      lines.push(`### 💡 改进建议`);
+      lines.push('');
+      suggestions.forEach(item => {
+        const owner = item.suggestedOwnerId ? users.find(u => u.id === item.suggestedOwnerId) : null;
+        lines.push(`- **${item.title}**`);
+        lines.push(`  - ${item.description}`);
+        if (owner) lines.push(`  - 建议负责人：${owner.name}`);
+      });
+      lines.push('');
+    }
   }
 
   if (retrospective.participants.length > 0) {

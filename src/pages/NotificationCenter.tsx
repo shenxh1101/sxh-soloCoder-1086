@@ -3,7 +3,7 @@ import { NotificationItem } from '../components/NotificationItem';
 import { useStore } from '../store/useStore';
 import {
   Bell, CheckCheck, Filter, Search, AtSign, MessageSquare, FileCheck2,
-  Clock, AlertTriangle, Calendar, Sunrise, AlertCircle
+  Clock, AlertTriangle, Calendar, Sunrise, AlertCircle, ChevronRight
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { NotificationType, DeadlineSubtype, NotificationSettings } from '../shared/types';
@@ -20,11 +20,11 @@ const typeConfig: Record<FilterType, { label: string; icon: typeof AtSign }> = {
   stagnant: { label: '停滞提醒', icon: AlertTriangle },
 };
 
-const subtypeConfig: Record<DeadlineFilter, { label: string; icon: typeof Sunrise; color: string }> = {
-  all: { label: '全部', icon: Clock, color: 'text-neutral-500' },
-  advance: { label: '提前提醒', icon: Calendar, color: 'text-blue-500' },
-  today: { label: '当天提醒', icon: Sunrise, color: 'text-orange-500' },
-  overdue: { label: '逾期提醒', icon: AlertCircle, color: 'text-red-500' },
+const subtypeConfig: Record<DeadlineFilter, { label: string; icon: typeof Sunrise; color: string; bg: string }> = {
+  all: { label: '全部', icon: Clock, color: 'text-neutral-500', bg: 'bg-neutral-100' },
+  advance: { label: '提前提醒', icon: Calendar, color: 'text-blue-500', bg: 'bg-blue-50' },
+  today: { label: '当天提醒', icon: Sunrise, color: 'text-orange-500', bg: 'bg-orange-50' },
+  overdue: { label: '逾期提醒', icon: AlertCircle, color: 'text-red-500', bg: 'bg-red-50' },
 };
 
 const NotificationCenter: React.FC = () => {
@@ -74,6 +74,22 @@ const NotificationCenter: React.FC = () => {
     return acc;
   }, {} as Record<string, number>);
 
+  const deadlineSubtypeCounts = myNotifications
+    .filter(n => n.type === 'deadline')
+    .reduce((acc, n) => {
+      const sub = n.subtype || 'overdue';
+      acc[sub] = (acc[sub] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+
+  const deadlineSubtypeUnreadCounts = myNotifications
+    .filter(n => n.type === 'deadline' && !n.isRead)
+    .reduce((acc, n) => {
+      const sub = n.subtype || 'overdue';
+      acc[sub] = (acc[sub] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+
   const today = new Date().toLocaleDateString('zh-CN');
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString('zh-CN');
 
@@ -108,6 +124,15 @@ const NotificationCenter: React.FC = () => {
     updateNotificationSettings(updated);
   };
 
+  const handleDeadlineCardClick = (subtype: DeadlineSubtype) => {
+    const settingKey = `deadline-${subtype}` as keyof NotificationSettings;
+    if (!notificationSettings[settingKey]) return;
+    setTypeFilter('deadline');
+    setDeadlineFilter(subtype);
+  };
+
+  const deadlineSubtypes: DeadlineSubtype[] = ['advance', 'today', 'overdue'];
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between animate-fadeIn">
@@ -128,6 +153,54 @@ const NotificationCenter: React.FC = () => {
             全部已读
           </button>
         )}
+      </div>
+
+      <div className="grid grid-cols-3 gap-4 animate-fadeIn" style={{ animationDelay: '30ms' }}>
+        {deadlineSubtypes.map(subtype => {
+          const config = subtypeConfig[subtype];
+          const Icon = config.icon;
+          const settingKey = `deadline-${subtype}` as keyof NotificationSettings;
+          const isEnabled = notificationSettings[settingKey];
+          const count = deadlineSubtypeCounts[subtype] || 0;
+          const unreadSubCount = deadlineSubtypeUnreadCounts[subtype] || 0;
+          return (
+            <button
+              key={subtype}
+              onClick={() => handleDeadlineCardClick(subtype)}
+              disabled={!isEnabled}
+              className={cn(
+                'relative text-left p-4 rounded-xl border shadow-sm transition-all',
+                isEnabled
+                  ? 'bg-white border-neutral-200 hover:shadow-md hover:border-neutral-300 cursor-pointer'
+                  : 'bg-neutral-50 border-neutral-100 opacity-50 cursor-not-allowed',
+                typeFilter === 'deadline' && deadlineFilter === subtype && isEnabled && 'ring-2 ring-primary/50 border-primary'
+              )}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <div className={cn('p-2 rounded-lg', config.bg)}>
+                  <Icon className={cn('w-5 h-5', config.color)} />
+                </div>
+                {unreadSubCount > 0 && isEnabled && (
+                  <span className="px-2 py-0.5 text-xs font-medium bg-primary text-white rounded-full">
+                    {unreadSubCount} 未读
+                  </span>
+                )}
+              </div>
+              <p className={cn('text-sm font-medium', isEnabled ? 'text-neutral-800' : 'text-neutral-400')}>
+                {config.label}
+              </p>
+              <p className={cn('text-2xl font-bold mt-1', isEnabled ? config.color : 'text-neutral-300')}>
+                {isEnabled ? count : '—'}
+              </p>
+              {isEnabled && count > 0 && (
+                <ChevronRight className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-300" />
+              )}
+              {!isEnabled && (
+                <p className="text-xs text-neutral-400 mt-1">已关闭</p>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <div className="bg-white rounded-xl border border-neutral-200 shadow-sm overflow-hidden animate-fadeIn" style={{ animationDelay: '50ms' }}>
@@ -316,11 +389,15 @@ const NotificationCenter: React.FC = () => {
                   const Icon = config.icon;
                   const settingKey = `deadline-${key}` as keyof NotificationSettings;
                   const isEnabled = notificationSettings[settingKey];
+                  const subCount = deadlineSubtypeCounts[key] || 0;
                   return (
                     <label key={key} className="flex items-center justify-between p-2 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer">
                       <div className="flex items-center gap-2">
                         <Icon className={cn('w-4 h-4', config.color)} />
                         <span className="text-sm text-neutral-700">{config.label}</span>
+                        {isEnabled && subCount > 0 && (
+                          <span className="text-xs text-neutral-400">({subCount})</span>
+                        )}
                       </div>
                       <div className={cn(
                         'relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer',
@@ -368,6 +445,39 @@ const NotificationCenter: React.FC = () => {
               <p className="text-xs text-neutral-500 mt-2 text-right">
                 阅读率: {myNotifications.length > 0 ? Math.round(((myNotifications.length - unreadCount) / myNotifications.length) * 100) : 0}%
               </p>
+            </div>
+            <div className="pt-4 mt-2 border-t border-neutral-100">
+              <p className="text-xs text-neutral-500 mb-3">截止提醒分布</p>
+              <div className="space-y-2">
+                {deadlineSubtypes.map(subtype => {
+                  const config = subtypeConfig[subtype];
+                  const Icon = config.icon;
+                  const isEnabled = notificationSettings[`deadline-${subtype}` as keyof NotificationSettings];
+                  const count = deadlineSubtypeCounts[subtype] || 0;
+                  const unreadSubCount = deadlineSubtypeUnreadCounts[subtype] || 0;
+                  return (
+                    <div key={subtype} className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Icon className={cn('w-4 h-4', isEnabled ? config.color : 'text-neutral-300')} />
+                        <span className={cn('text-sm', isEnabled ? 'text-neutral-700' : 'text-neutral-400')}>
+                          {config.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {unreadSubCount > 0 && isEnabled && (
+                          <span className="text-xs text-primary font-medium">{unreadSubCount} 未读</span>
+                        )}
+                        <span className={cn(
+                          'text-sm font-medium',
+                          isEnabled ? 'text-neutral-800' : 'text-neutral-300 line-through'
+                        )}>
+                          {isEnabled ? count : '已关闭'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
             <div className="pt-4 mt-2 border-t border-neutral-100">
               <p className="text-xs text-neutral-500 mb-2">关闭的提醒类型不再显示通知</p>

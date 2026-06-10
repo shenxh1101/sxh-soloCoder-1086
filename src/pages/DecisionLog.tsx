@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DecisionCard } from '../components/DecisionCard';
 import { ProjectTimeline } from '../components/ProjectTimeline';
 import { TagBadge } from '../components/TagBadge';
@@ -9,10 +10,11 @@ import {
   Star, Filter, FileText, Download, Search, Calendar, MessageCircle,
   Clock, AlertTriangle, List, GitBranch, CheckSquare, Square,
   Users, TrendingDown, Zap, BarChart2, Save, Trash2, ChevronDown, ChevronUp,
-  Settings, Layers, FileSearch, Sparkles
+  Settings, Layers, FileSearch, Sparkles, ClipboardList, Lightbulb, ExternalLink,
+  AlertOctagon
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import type { Decision, WeeklyReportTemplate, User } from '../shared/types';
+import type { Decision, WeeklyReportTemplate, User, RetrospectiveActionItem } from '../shared/types';
 import { formatRelativeTime } from '../utils/dateUtils';
 
 type StatusFilter = 'all' | Decision['status'];
@@ -37,7 +39,20 @@ const sectionLabels: Record<keyof WeeklyReportTemplate['sections'], string> = {
   overview: '数据概览',
 };
 
+const actionItemIcons: Record<RetrospectiveActionItem['type'], { icon: React.ElementType; color: string; label: string }> = {
+  risk: { icon: AlertTriangle, color: 'text-red-500', label: '风险' },
+  followup: { icon: ClipboardList, color: 'text-orange-500', label: '跟进' },
+  suggestion: { icon: Lightbulb, color: 'text-blue-500', label: '建议' },
+};
+
+const priorityStyles: Record<RetrospectiveActionItem['priority'], { bg: string; text: string; label: string }> = {
+  high: { bg: 'bg-red-100', text: 'text-red-700', label: '高' },
+  medium: { bg: 'bg-orange-100', text: 'text-orange-700', label: '中' },
+  low: { bg: 'bg-blue-100', text: 'text-blue-700', label: '低' },
+};
+
 const DecisionLog: React.FC = () => {
+  const navigate = useNavigate();
   const [projectFilter, setProjectFilter] = useState('全部');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -70,15 +85,23 @@ const DecisionLog: React.FC = () => {
   const projectNames = projects.filter(p => p !== '全部');
   const activeTemplate = getActiveReportTemplate();
 
-  useEffect(() => {
-    if (activeTemplate) {
-      setTemplateSections(activeTemplate.sections);
-      setTemplateGroupBy(activeTemplate.groupBy);
-      setTemplateIncludeDetails(activeTemplate.includeOverdueDetails);
-      if (activeTemplate.selectedProjects && activeTemplate.selectedProjects.length > 0) {
-        setSelectedProjects(activeTemplate.selectedProjects);
+  const restoreTemplateSettings = (template: WeeklyReportTemplate | null) => {
+    if (template) {
+      setTemplateSections(template.sections);
+      setTemplateGroupBy(template.groupBy);
+      setTemplateIncludeDetails(template.includeOverdueDetails);
+      if (template.selectedProjects && template.selectedProjects.length > 0) {
+        setSelectedProjects(template.selectedProjects);
       }
     }
+  };
+
+  useEffect(() => {
+    restoreTemplateSettings(activeTemplate);
+  }, []);
+
+  useEffect(() => {
+    restoreTemplateSettings(activeTemplate);
   }, [activeReportTemplateId]);
 
   const currentTemplate: WeeklyReportTemplate | null = activeTemplate
@@ -196,8 +219,172 @@ const DecisionLog: React.FC = () => {
     deleteReportTemplate(id);
   };
 
+  const handleActionItemNavigate = (item: RetrospectiveActionItem) => {
+    if (item.relatedType === 'decision') {
+      const decision = decisions.find(d => d.id === item.relatedId);
+      if (decision) {
+        setProjectFilter(decision.project);
+        setViewMode('list');
+      }
+    } else if (item.relatedType === 'topic') {
+      navigate(`/topics/${item.relatedId}`);
+    }
+  };
+
   const allSelected = selectedProjects.length === projectNames.length;
   const hasSelection = selectedProjects.length > 0;
+
+  const renderOwnerGroupSections = (data: { posts: any[]; topics: any[]; decisions: any[]; newOverdueDecisions: any[]; allOverdueDecisions: any[] }) => (
+    <>
+      {templateSections.posts && data.posts.length > 0 && (
+        <div className="mb-4">
+          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+            <MessageCircle className="w-3.5 h-3.5" />
+            本周动态
+          </h4>
+          <div className="space-y-2">
+            {data.posts.map((post: any) => {
+              const author = users.find(u => u.id === post.userId);
+              return (
+                <div key={post.id} className="flex items-start gap-3 p-3 rounded-lg bg-neutral-50">
+                  <img
+                    src={author?.avatar}
+                    alt={author?.name}
+                    className="w-7 h-7 rounded-full object-cover flex-shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-neutral-700">{author?.name}</span>
+                      <span className="text-xs text-neutral-400">{formatRelativeTime(post.createdAt)}</span>
+                      <TagBadge type="priority" value={post.priority} />
+                    </div>
+                    <p className="text-sm text-neutral-600 mt-1">{post.content}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {templateSections.topics && data.topics.length > 0 && (
+        <div className="mb-4">
+          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+            <MessageCircle className="w-3.5 h-3.5" />
+            议题进展
+          </h4>
+          <div className="space-y-2">
+            {data.topics.map((topic: any) => {
+              const totalVotes = topic.options.reduce((sum: number, opt: any) => sum + opt.votes.length, 0);
+              return (
+                <div key={topic.id} className="p-3 rounded-lg bg-neutral-50">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-neutral-700">{topic.title}</p>
+                      <p className="text-xs text-neutral-500 mt-1">{topic.status}</p>
+                    </div>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-600 flex-shrink-0">
+                      {totalVotes} 票
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {templateSections.decisions && data.decisions.length > 0 && (
+        <div className="mb-4">
+          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5" />
+            形成的决策
+          </h4>
+          <div className="space-y-2">
+            {data.decisions.map((decision: any) => {
+              const owner = users.find(u => u.id === decision.ownerId);
+              return (
+                <div key={decision.id} className="p-3 rounded-lg bg-neutral-50">
+                  <p className="text-sm font-medium text-neutral-700">{decision.title}</p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                    <span className="text-xs text-neutral-500">{owner?.name}</span>
+                    <span className="text-xs text-neutral-400">·</span>
+                    <span className="text-xs text-neutral-500 flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      {new Date(decision.deadline).toLocaleDateString('zh-CN')}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {templateSections.newOverdue && data.newOverdueDecisions.length > 0 && (
+        <div className="mb-4">
+          <h4 className="text-xs font-medium text-red-500 mb-2 flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5" />
+            本周新逾期
+          </h4>
+          <div className="space-y-2">
+            {data.newOverdueDecisions.map((decision: any) => {
+              const owner = users.find(u => u.id === decision.ownerId);
+              const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+              return (
+                <div key={decision.id} className="p-3 rounded-lg bg-red-50 border border-red-100">
+                  <p className="text-sm font-medium text-red-700">{decision.title}</p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                    <span className="text-xs text-red-500">{owner?.name}</span>
+                    <span className="text-xs text-red-400">·</span>
+                    <span className="text-xs text-red-500 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> 逾期 {days} 天
+                    </span>
+                  </div>
+                  {templateIncludeDetails && (
+                    <p className="text-xs text-red-600/80 mt-1">结论：{decision.conclusion}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {templateSections.allOverdue && data.allOverdueDecisions.length > 0 && (
+        <div className="mb-4">
+          <h4 className="text-xs font-medium text-orange-500 mb-2 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5" />
+            仍未处理的历史逾期
+          </h4>
+          <div className="space-y-2">
+            {data.allOverdueDecisions.map((decision: any) => {
+              const owner = users.find(u => u.id === decision.ownerId);
+              const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+              return (
+                <div key={decision.id} className="p-3 rounded-lg bg-orange-50 border border-orange-100">
+                  <p className="text-sm font-medium text-orange-700">{decision.title}</p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                    <span className="text-xs text-orange-500">{owner?.name}</span>
+                    <span className="text-xs text-orange-400">·</span>
+                    <span className="text-xs text-orange-500 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> 逾期 {days} 天
+                    </span>
+                  </div>
+                  {templateIncludeDetails && (
+                    <p className="text-xs text-orange-600/80 mt-1">结论：{decision.conclusion}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   const renderDecisionsList = () => {
     if (templateGroupBy === 'owner') {
@@ -253,6 +440,74 @@ const DecisionLog: React.FC = () => {
         </div>
       </div>
     ));
+  };
+
+  const renderActionItems = () => {
+    if (!retrospective || !retrospective.actionItems || retrospective.actionItems.length === 0) return null;
+
+    const grouped = {
+      risk: retrospective.actionItems.filter(i => i.type === 'risk'),
+      followup: retrospective.actionItems.filter(i => i.type === 'followup'),
+      suggestion: retrospective.actionItems.filter(i => i.type === 'suggestion'),
+    };
+
+    const allItems = [...grouped.risk, ...grouped.followup, ...grouped.suggestion];
+
+    return (
+      <div className="mb-5">
+        <h4 className="text-sm font-semibold text-neutral-800 mb-3 flex items-center gap-2">
+          <AlertOctagon className="w-4 h-4 text-primary" />
+          行动项
+        </h4>
+        <div className="space-y-2">
+          {allItems.map(item => {
+            const typeConfig = actionItemIcons[item.type];
+            const priorityConfig = priorityStyles[item.priority];
+            const TypeIcon = typeConfig.icon;
+            const suggestedOwner = item.suggestedOwnerId
+              ? users.find(u => u.id === item.suggestedOwnerId)
+              : null;
+
+            return (
+              <div key={item.id} className="p-3 rounded-lg bg-neutral-50 border border-neutral-200">
+                <div className="flex items-start gap-3">
+                  <TypeIcon className={cn('w-4 h-4 mt-0.5 flex-shrink-0', typeConfig.color)} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-medium text-neutral-700">{item.title}</span>
+                      <span className={cn('text-xs px-1.5 py-0.5 rounded', typeConfig.color === 'text-red-500' ? 'bg-red-50 text-red-600' : typeConfig.color === 'text-orange-500' ? 'bg-orange-50 text-orange-600' : 'bg-blue-50 text-blue-600')}>
+                        {typeConfig.label}
+                      </span>
+                      <span className={cn('text-xs px-1.5 py-0.5 rounded', priorityConfig.bg, priorityConfig.text)}>
+                        {priorityConfig.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-500 mt-1">{item.description}</p>
+                    <div className="flex items-center gap-3 mt-2">
+                      {suggestedOwner && (
+                        <div className="flex items-center gap-1.5">
+                          <img src={suggestedOwner.avatar} alt={suggestedOwner.name} className="w-4 h-4 rounded-full" />
+                          <span className="text-xs text-neutral-500">{suggestedOwner.name}</span>
+                        </div>
+                      )}
+                      {item.relatedId && (
+                        <button
+                          onClick={() => handleActionItemNavigate(item)}
+                          className="inline-flex items-center gap-1 text-xs text-primary hover:text-primary/80 transition-colors"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          {item.relatedTitle || '查看关联'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -561,6 +816,8 @@ const DecisionLog: React.FC = () => {
               </div>
             )}
 
+            {renderActionItems()}
+
             {retrospective.participants.length > 0 && (
               <div>
                 <h4 className="text-sm font-semibold text-neutral-800 mb-3 flex items-center gap-2">
@@ -837,169 +1094,193 @@ const DecisionLog: React.FC = () => {
                   </div>
                 )}
 
-                {Object.entries(weeklyReport.projects).map(([projectName, data]) => (
-                  <div key={projectName} className="mb-6 last:mb-0">
-                    <h3 className="text-sm font-semibold text-deep-navy uppercase tracking-wide mb-3">
-                      {projectName}
-                    </h3>
+                {templateGroupBy === 'owner' ? (
+                  Object.entries(weeklyReport.ownerGroups).map(([ownerId, data]) => {
+                    const owner = users.find(u => u.id === ownerId);
+                    return (
+                      <div key={ownerId} className="mb-6 last:mb-0">
+                        <h3 className="text-sm font-semibold text-deep-navy uppercase tracking-wide mb-3 flex items-center gap-2">
+                          <img src={owner?.avatar} alt={owner?.name} className="w-5 h-5 rounded-full" />
+                          {owner?.name || '未分配'}
+                        </h3>
 
-                    {templateSections.posts && data.posts.length > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          本周动态
-                        </h4>
-                        <div className="space-y-2">
-                          {data.posts.map(post => {
-                            const author = users.find(u => u.id === post.userId);
-                            return (
-                              <div key={post.id} className="flex items-start gap-3 p-3 rounded-lg bg-neutral-50">
-                                <img
-                                  src={author?.avatar}
-                                  alt={author?.name}
-                                  className="w-7 h-7 rounded-full object-cover flex-shrink-0"
-                                />
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-medium text-neutral-700">{author?.name}</span>
-                                    <span className="text-xs text-neutral-400">{formatRelativeTime(post.createdAt)}</span>
-                                    <TagBadge type="priority" value={post.priority} />
-                                  </div>
-                                  <p className="text-sm text-neutral-600 mt-1">{post.content}</p>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {renderOwnerGroupSections(data)}
+
+                        {(!templateSections.posts || data.posts.length === 0) &&
+                         (!templateSections.topics || data.topics.length === 0) &&
+                         (!templateSections.decisions || data.decisions.length === 0) &&
+                         (!templateSections.newOverdue || data.newOverdueDecisions.length === 0) &&
+                         (!templateSections.allOverdue || data.allOverdueDecisions.length === 0) && (
+                          <p className="text-sm text-neutral-400 italic">本周该负责人暂无更新</p>
+                        )}
                       </div>
-                    )}
+                    );
+                  })
+                ) : (
+                  Object.entries(weeklyReport.projects).map(([projectName, data]) => (
+                    <div key={projectName} className="mb-6 last:mb-0">
+                      <h3 className="text-sm font-semibold text-deep-navy uppercase tracking-wide mb-3">
+                        {projectName}
+                      </h3>
 
-                    {templateSections.topics && data.topics.length > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          议题进展
-                        </h4>
-                        <div className="space-y-2">
-                          {data.topics.map(topic => {
-                            const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
-                            return (
-                              <div key={topic.id} className="p-3 rounded-lg bg-neutral-50">
-                                <div className="flex items-start justify-between gap-3">
+                      {templateSections.posts && data.posts.length > 0 && (
+                        <div className="mb-4">
+                          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            本周动态
+                          </h4>
+                          <div className="space-y-2">
+                            {data.posts.map(post => {
+                              const author = users.find(u => u.id === post.userId);
+                              return (
+                                <div key={post.id} className="flex items-start gap-3 p-3 rounded-lg bg-neutral-50">
+                                  <img
+                                    src={author?.avatar}
+                                    alt={author?.name}
+                                    className="w-7 h-7 rounded-full object-cover flex-shrink-0"
+                                  />
                                   <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-medium text-neutral-700">{topic.title}</p>
-                                    <p className="text-xs text-neutral-500 mt-1">{topic.status}</p>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-sm font-medium text-neutral-700">{author?.name}</span>
+                                      <span className="text-xs text-neutral-400">{formatRelativeTime(post.createdAt)}</span>
+                                      <TagBadge type="priority" value={post.priority} />
+                                    </div>
+                                    <p className="text-sm text-neutral-600 mt-1">{post.content}</p>
                                   </div>
-                                  <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-600 flex-shrink-0">
-                                    {totalVotes} 票
-                                  </span>
                                 </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {templateSections.decisions && data.decisions.length > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5" />
-                          形成的决策
-                        </h4>
-                        <div className="space-y-2">
-                          {data.decisions.map(decision => {
-                            const owner = users.find(u => u.id === decision.ownerId);
-                            return (
-                              <div key={decision.id} className="p-3 rounded-lg bg-neutral-50">
-                                <p className="text-sm font-medium text-neutral-700">{decision.title}</p>
-                                <div className="flex items-center gap-2 mt-1">
-                                  <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
-                                  <span className="text-xs text-neutral-500">{owner?.name}</span>
-                                  <span className="text-xs text-neutral-400">·</span>
-                                  <span className="text-xs text-neutral-500 flex items-center gap-1">
-                                    <Calendar className="w-3 h-3" />
-                                    {new Date(decision.deadline).toLocaleDateString('zh-CN')}
-                                  </span>
+                      {templateSections.topics && data.topics.length > 0 && (
+                        <div className="mb-4">
+                          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            议题进展
+                          </h4>
+                          <div className="space-y-2">
+                            {data.topics.map(topic => {
+                              const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
+                              return (
+                                <div key={topic.id} className="p-3 rounded-lg bg-neutral-50">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="flex-1 min-w-0">
+                                      <p className="text-sm font-medium text-neutral-700">{topic.title}</p>
+                                      <p className="text-xs text-neutral-500 mt-1">{topic.status}</p>
+                                    </div>
+                                    <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-600 flex-shrink-0">
+                                      {totalVotes} 票
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {templateSections.newOverdue && data.newOverdueDecisions.length > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-xs font-medium text-red-500 mb-2 flex items-center gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          本周新逾期
-                        </h4>
-                        <div className="space-y-2">
-                          {data.newOverdueDecisions.map(decision => {
-                            const owner = users.find(u => u.id === decision.ownerId);
-                            const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
-                            return (
-                              <div key={decision.id} className="p-3 rounded-lg bg-red-50 border border-red-100">
-                                <p className="text-sm font-medium text-red-700">{decision.title}</p>
-                                <div className="flex items-center gap-2 mt-1">
-                                  <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
-                                  <span className="text-xs text-red-500">{owner?.name}</span>
-                                  <span className="text-xs text-red-400">·</span>
-                                  <span className="text-xs text-red-500 flex items-center gap-1">
-                                    <Clock className="w-3 h-3" /> 逾期 {days} 天
-                                  </span>
+                      {templateSections.decisions && data.decisions.length > 0 && (
+                        <div className="mb-4">
+                          <h4 className="text-xs font-medium text-neutral-500 mb-2 flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5" />
+                            形成的决策
+                          </h4>
+                          <div className="space-y-2">
+                            {data.decisions.map(decision => {
+                              const owner = users.find(u => u.id === decision.ownerId);
+                              return (
+                                <div key={decision.id} className="p-3 rounded-lg bg-neutral-50">
+                                  <p className="text-sm font-medium text-neutral-700">{decision.title}</p>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                                    <span className="text-xs text-neutral-500">{owner?.name}</span>
+                                    <span className="text-xs text-neutral-400">·</span>
+                                    <span className="text-xs text-neutral-500 flex items-center gap-1">
+                                      <Calendar className="w-3 h-3" />
+                                      {new Date(decision.deadline).toLocaleDateString('zh-CN')}
+                                    </span>
+                                  </div>
                                 </div>
-                                {templateIncludeDetails && (
-                                  <p className="text-xs text-red-600/80 mt-1">结论：{decision.conclusion}</p>
-                                )}
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {templateSections.allOverdue && data.allOverdueDecisions.length > 0 && (
-                      <div className="mb-4">
-                        <h4 className="text-xs font-medium text-orange-500 mb-2 flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5" />
-                          仍未处理的历史逾期
-                        </h4>
-                        <div className="space-y-2">
-                          {data.allOverdueDecisions.map(decision => {
-                            const owner = users.find(u => u.id === decision.ownerId);
-                            const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
-                            return (
-                              <div key={decision.id} className="p-3 rounded-lg bg-orange-50 border border-orange-100">
-                                <p className="text-sm font-medium text-orange-700">{decision.title}</p>
-                                <div className="flex items-center gap-2 mt-1">
-                                  <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
-                                  <span className="text-xs text-orange-500">{owner?.name}</span>
-                                  <span className="text-xs text-orange-400">·</span>
-                                  <span className="text-xs text-orange-500 flex items-center gap-1">
-                                    <Clock className="w-3 h-3" /> 逾期 {days} 天
-                                  </span>
+                      {templateSections.newOverdue && data.newOverdueDecisions.length > 0 && (
+                        <div className="mb-4">
+                          <h4 className="text-xs font-medium text-red-500 mb-2 flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            本周新逾期
+                          </h4>
+                          <div className="space-y-2">
+                            {data.newOverdueDecisions.map(decision => {
+                              const owner = users.find(u => u.id === decision.ownerId);
+                              const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+                              return (
+                                <div key={decision.id} className="p-3 rounded-lg bg-red-50 border border-red-100">
+                                  <p className="text-sm font-medium text-red-700">{decision.title}</p>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                                    <span className="text-xs text-red-500">{owner?.name}</span>
+                                    <span className="text-xs text-red-400">·</span>
+                                    <span className="text-xs text-red-500 flex items-center gap-1">
+                                      <Clock className="w-3 h-3" /> 逾期 {days} 天
+                                    </span>
+                                  </div>
+                                  {templateIncludeDetails && (
+                                    <p className="text-xs text-red-600/80 mt-1">结论：{decision.conclusion}</p>
+                                  )}
                                 </div>
-                                {templateIncludeDetails && (
-                                  <p className="text-xs text-orange-600/80 mt-1">结论：{decision.conclusion}</p>
-                                )}
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {(!templateSections.posts || data.posts.length === 0) &&
-                     (!templateSections.topics || data.topics.length === 0) &&
-                     (!templateSections.decisions || data.decisions.length === 0) &&
-                     (!templateSections.newOverdue || data.newOverdueDecisions.length === 0) &&
-                     (!templateSections.allOverdue || data.allOverdueDecisions.length === 0) && (
-                      <p className="text-sm text-neutral-400 italic">本周该项目暂无更新</p>
-                    )}
-                  </div>
-                ))}
+                      {templateSections.allOverdue && data.allOverdueDecisions.length > 0 && (
+                        <div className="mb-4">
+                          <h4 className="text-xs font-medium text-orange-500 mb-2 flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            仍未处理的历史逾期
+                          </h4>
+                          <div className="space-y-2">
+                            {data.allOverdueDecisions.map(decision => {
+                              const owner = users.find(u => u.id === decision.ownerId);
+                              const days = Math.floor((Date.now() - new Date(decision.deadline).getTime()) / (1000 * 60 * 60 * 24));
+                              return (
+                                <div key={decision.id} className="p-3 rounded-lg bg-orange-50 border border-orange-100">
+                                  <p className="text-sm font-medium text-orange-700">{decision.title}</p>
+                                  <div className="flex items-center gap-2 mt-1">
+                                    <img src={owner?.avatar} alt={owner?.name} className="w-4 h-4 rounded-full" />
+                                    <span className="text-xs text-orange-500">{owner?.name}</span>
+                                    <span className="text-xs text-orange-400">·</span>
+                                    <span className="text-xs text-orange-500 flex items-center gap-1">
+                                      <Clock className="w-3 h-3" /> 逾期 {days} 天
+                                    </span>
+                                  </div>
+                                  {templateIncludeDetails && (
+                                    <p className="text-xs text-orange-600/80 mt-1">结论：{decision.conclusion}</p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {(!templateSections.posts || data.posts.length === 0) &&
+                       (!templateSections.topics || data.topics.length === 0) &&
+                       (!templateSections.decisions || data.decisions.length === 0) &&
+                       (!templateSections.newOverdue || data.newOverdueDecisions.length === 0) &&
+                       (!templateSections.allOverdue || data.allOverdueDecisions.length === 0) && (
+                        <p className="text-sm text-neutral-400 italic">本周该项目暂无更新</p>
+                      )}
+                    </div>
+                  ))
+                )}
 
                 {templateSections.overview && (
                   <div className="mt-8 pt-6 border-t border-neutral-100">

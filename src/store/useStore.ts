@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import type {
   User, Post, Topic, Decision, Notification, Comment,
   NotificationSettings, TimelineEvent, MigrationResult,
-  ProjectRetrospective, WeeklyReportTemplate, OwnerChangeAnalysis, VoteImpactAnalysis
+  ProjectRetrospective, WeeklyReportTemplate, OwnerChangeAnalysis, VoteImpactAnalysis,
+  RetrospectiveActionItem
 } from '../shared/types';
 import { mockUsers, mockPosts, mockTopics, mockDecisions, mockNotifications, mockComments } from '../utils/mockData';
 import { loadFromStorage, saveToStorage, getCurrentUserId, runMigrations } from '../utils/storage';
@@ -1038,6 +1039,96 @@ export const useStore = create<StoreState>((set, get) => ({
       insights.push('项目整体推进顺利，暂无明显风险点。');
     }
 
+    const actionItems: RetrospectiveActionItem[] = [];
+    const actionIdCounter = { value: 0 };
+    const nextActionId = () => `action_${generateId()}_${++actionIdCounter.value}`;
+
+    overdueDecisions.forEach(d => {
+      actionItems.push({
+        id: nextActionId(),
+        type: 'risk',
+        title: `逾期决策「${d.title}」需立即处理`,
+        description: `该决策已逾期，当前负责人为 ${users.find(u => u.id === d.ownerId)?.name}，建议尽快跟进。`,
+        relatedType: 'decision',
+        relatedId: d.id,
+        relatedTitle: d.title,
+        suggestedOwnerId: d.ownerId,
+        priority: 'high',
+      });
+    });
+
+    stagnantTopics.forEach(t => {
+      actionItems.push({
+        id: nextActionId(),
+        type: 'followup',
+        title: `停滞议题「${t.title}」需要激活`,
+        description: `该议题已停滞 ${t.daysStagnant} 天，建议重新组织讨论或投票。`,
+        relatedType: 'topic',
+        relatedId: t.id,
+        relatedTitle: t.title,
+        suggestedOwnerId: t.userId,
+        priority: 'medium',
+      });
+    });
+
+    closeVotes.forEach(vote => {
+      const relatedTopic = projectTopics.find(t => t.id === vote.topicId);
+      if (relatedTopic) {
+        actionItems.push({
+          id: nextActionId(),
+          type: 'followup',
+          title: `接近票数议题「${vote.topicTitle}」需进一步讨论`,
+          description: `投票结果接近（差距 ${vote.margin}），建议继续讨论后再决策。`,
+          relatedType: 'topic',
+          relatedId: vote.topicId,
+          relatedTitle: vote.topicTitle,
+          suggestedOwnerId: relatedTopic.userId,
+          priority: 'medium',
+        });
+      }
+    });
+
+    slowProgressOwnerChanges.forEach(change => {
+      const next = users.find(u => u.id === change.newOwnerId);
+      actionItems.push({
+        id: nextActionId(),
+        type: 'risk',
+        title: `负责人交接后进度变慢`,
+        description: `${next?.name} 接手后进度变慢${change.becameOverdueAfterChange ? '，已发生逾期' : ''}，建议关注或重新评估负责人。`,
+        relatedType: 'decision',
+        relatedId: '',
+        relatedTitle: '负责人交接',
+        suggestedOwnerId: change.newOwnerId,
+        priority: change.becameOverdueAfterChange ? 'high' : 'medium',
+      });
+    });
+
+    if (avgDaysToComplete !== null && avgDaysToComplete > 14) {
+      actionItems.push({
+        id: nextActionId(),
+        type: 'suggestion',
+        title: '决策完成周期偏长',
+        description: `平均完成周期约 ${Math.round(avgDaysToComplete)} 天，建议拆分大决策为小里程碑。`,
+        relatedType: 'decision',
+        relatedId: '',
+        relatedTitle: '整体执行效率',
+        priority: 'low',
+      });
+    }
+
+    if (completedDecisions.length > 0 && overdueDecisions.length === 0) {
+      actionItems.push({
+        id: nextActionId(),
+        type: 'suggestion',
+        title: '项目执行良好，建议保持节奏',
+        description: `已完成 ${completedDecisions.length} 个决策，无逾期，团队执行力优秀。`,
+        relatedType: 'decision',
+        relatedId: '',
+        relatedTitle: '整体执行效率',
+        priority: 'low',
+      });
+    }
+
     return {
       project,
       duration: {
@@ -1071,6 +1162,7 @@ export const useStore = create<StoreState>((set, get) => ({
         },
       },
       keyMilestones,
+      actionItems,
       participants,
       overallInsights: insights,
     };
