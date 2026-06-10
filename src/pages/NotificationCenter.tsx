@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { NotificationItem } from '../components/NotificationItem';
 import { useStore } from '../store/useStore';
-import { Bell, CheckCheck, Filter, Search, AtSign, MessageSquare, FileCheck2, Clock, AlertTriangle } from 'lucide-react';
+import {
+  Bell, CheckCheck, Filter, Search, AtSign, MessageSquare, FileCheck2,
+  Clock, AlertTriangle, Calendar, Sunrise, AlertCircle
+} from 'lucide-react';
 import { cn } from '../lib/utils';
-import type { NotificationType, NotificationSettings } from '../shared/types';
+import type { NotificationType, DeadlineSubtype, NotificationSettings } from '../shared/types';
 
 type FilterType = 'all' | NotificationType;
+type DeadlineFilter = 'all' | DeadlineSubtype;
 
 const typeConfig: Record<FilterType, { label: string; icon: typeof AtSign }> = {
   all: { label: '全部', icon: Bell },
@@ -16,8 +20,16 @@ const typeConfig: Record<FilterType, { label: string; icon: typeof AtSign }> = {
   stagnant: { label: '停滞提醒', icon: AlertTriangle },
 };
 
+const subtypeConfig: Record<DeadlineFilter, { label: string; icon: typeof Sunrise; color: string }> = {
+  all: { label: '全部', icon: Clock, color: 'text-neutral-500' },
+  advance: { label: '提前提醒', icon: Calendar, color: 'text-blue-500' },
+  today: { label: '当天提醒', icon: Sunrise, color: 'text-orange-500' },
+  overdue: { label: '逾期提醒', icon: AlertCircle, color: 'text-red-500' },
+};
+
 const NotificationCenter: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<FilterType>('all');
+  const [deadlineFilter, setDeadlineFilter] = useState<DeadlineFilter>('all');
   const [readFilter, setReadFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -28,11 +40,25 @@ const NotificationCenter: React.FC = () => {
   const updateNotificationSettings = useStore(state => state.updateNotificationSettings);
 
   const myNotifications = notifications
-    .filter(n => n.userId === currentUserId && notificationSettings[n.type])
+    .filter(n => n.userId === currentUserId)
+    .filter(n => {
+      if (n.type === 'deadline' && n.subtype) {
+        const key = `deadline-${n.subtype}` as keyof NotificationSettings;
+        return notificationSettings[key];
+      }
+      return notificationSettings[n.type];
+    })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const filteredNotifications = myNotifications
     .filter(n => typeFilter === 'all' || n.type === typeFilter)
+    .filter(n => {
+      if (typeFilter !== 'deadline' && n.type !== 'deadline') return true;
+      if (typeFilter === 'deadline' || n.type === 'deadline') {
+        return deadlineFilter === 'all' || n.subtype === deadlineFilter;
+      }
+      return true;
+    })
     .filter(n =>
       readFilter === 'all' ? true :
       readFilter === 'unread' ? !n.isRead : n.isRead
@@ -63,6 +89,22 @@ const NotificationCenter: React.FC = () => {
 
   const handleToggleSetting = (key: keyof NotificationSettings) => {
     const updated = { ...notificationSettings, [key]: !notificationSettings[key] };
+    updateNotificationSettings(updated);
+  };
+
+  const allDeadlineEnabled =
+    notificationSettings['deadline-advance'] &&
+    notificationSettings['deadline-today'] &&
+    notificationSettings['deadline-overdue'];
+
+  const handleToggleAllDeadline = () => {
+    const newValue = !allDeadlineEnabled;
+    const updated = {
+      ...notificationSettings,
+      'deadline-advance': newValue,
+      'deadline-today': newValue,
+      'deadline-overdue': newValue,
+    };
     updateNotificationSettings(updated);
   };
 
@@ -123,37 +165,68 @@ const NotificationCenter: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex border-b border-neutral-100 overflow-x-auto">
-          {Object.entries(typeConfig).map(([key, config]) => {
-            const Icon = config.icon;
-            const isDisabled = key !== 'all' && !notificationSettings[key as keyof NotificationSettings];
-            const count = key === 'all' ? myNotifications.length : (typeCounts[key] || 0);
-            return (
-              <button
-                key={key}
-                onClick={() => setTypeFilter(key as FilterType)}
-                className={cn(
-                  'flex items-center gap-2 px-5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
-                  isDisabled && 'opacity-40',
-                  typeFilter === key
-                    ? 'border-primary text-primary'
-                    : 'border-transparent text-neutral-500 hover:text-neutral-700 hover:bg-neutral-50'
-                )}
-              >
-                <Icon className="w-4 h-4" />
-                {config.label}
-                <span className={cn(
-                  'px-1.5 py-0.5 text-xs rounded-full',
-                  typeFilter === key ? 'bg-primary/10 text-primary' : 'bg-neutral-100 text-neutral-500'
-                )}>
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex flex-col border-b border-neutral-100">
+          <div className="flex overflow-x-auto border-b border-neutral-100">
+            {Object.entries(typeConfig).map(([key, config]) => {
+              const Icon = config.icon;
+              const isDisabled = key !== 'all' && !notificationSettings[key as keyof NotificationSettings];
+              const count = key === 'all' ? myNotifications.length : (typeCounts[key] || 0);
+              return (
+                <button
+                  key={key}
+                  onClick={() => {
+                    setTypeFilter(key as FilterType);
+                    if (key === 'deadline') setDeadlineFilter('all');
+                  }}
+                  className={cn(
+                    'flex items-center gap-2 px-5 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                    isDisabled && 'opacity-40',
+                    typeFilter === key
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-700 hover:bg-neutral-50'
+                  )}
+                >
+                  <Icon className="w-4 h-4" />
+                  {config.label}
+                  <span className={cn(
+                    'px-1.5 py-0.5 text-xs rounded-full',
+                    typeFilter === key ? 'bg-primary/10 text-primary' : 'bg-neutral-100 text-neutral-500'
+                  )}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {typeFilter === 'deadline' && (
+            <div className="flex overflow-x-auto px-5 py-2 bg-neutral-50/50">
+              {Object.entries(subtypeConfig).map(([key, config]) => {
+                const Icon = config.icon;
+                const settingKey = `deadline-${key}` as keyof NotificationSettings;
+                const isDisabled = key !== 'all' && !notificationSettings[settingKey];
+                return (
+                  <button
+                    key={key}
+                    onClick={() => setDeadlineFilter(key as DeadlineFilter)}
+                    className={cn(
+                      'flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg mr-2 transition-colors whitespace-nowrap',
+                      isDisabled && 'opacity-40',
+                      deadlineFilter === key
+                        ? 'bg-primary text-white'
+                        : 'bg-white text-neutral-600 hover:bg-neutral-100 border border-neutral-200'
+                    )}
+                  >
+                    <Icon className={cn('w-3.5 h-3.5', deadlineFilter !== key && config.color)} />
+                    {config.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="max-h-[600px] overflow-y-auto">
+        <div className="max-h-[500px] overflow-y-auto">
           {Object.entries(groupedNotifications).length > 0 ? (
             Object.entries(groupedNotifications).map(([group, groupNotifs], groupIdx) => (
               <div key={group}>
@@ -185,7 +258,7 @@ const NotificationCenter: React.FC = () => {
         <div className="bg-white rounded-xl border border-neutral-200 p-5 shadow-sm">
           <h3 className="font-semibold text-neutral-900 mb-3">通知设置</h3>
           <div className="space-y-3">
-            {Object.entries(typeConfig).filter(([k]) => k !== 'all').map(([key, config]) => {
+            {Object.entries(typeConfig).filter(([k]) => k !== 'all' && k !== 'deadline').map(([key, config]) => {
               const Icon = config.icon;
               const settingKey = key as keyof NotificationSettings;
               const isEnabled = notificationSettings[settingKey];
@@ -214,6 +287,60 @@ const NotificationCenter: React.FC = () => {
                 </label>
               );
             })}
+
+            <div className="border-t border-neutral-100 pt-3 mt-3">
+              <div className="flex items-center justify-between p-3 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer"
+                onClick={handleToggleAllDeadline}>
+                <div className="flex items-center gap-3">
+                  <div className={cn('p-2 rounded-lg', allDeadlineEnabled ? 'bg-primary/10' : 'bg-neutral-100')}>
+                    <Clock className={cn('w-4 h-4', allDeadlineEnabled ? 'text-primary' : 'text-neutral-400')} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-neutral-800">截止提醒</p>
+                    <p className="text-xs text-neutral-500">{allDeadlineEnabled ? '全部已开启' : '部分或全部已关闭'}</p>
+                  </div>
+                </div>
+                <div className={cn(
+                  'relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer',
+                  allDeadlineEnabled ? 'bg-primary' : 'bg-neutral-300'
+                )}>
+                  <span className={cn(
+                    'inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm',
+                    allDeadlineEnabled ? 'translate-x-6' : 'translate-x-1'
+                  )} />
+                </div>
+              </div>
+
+              <div className="pl-4 space-y-2 mt-1">
+                {Object.entries(subtypeConfig).filter(([k]) => k !== 'all').map(([key, config]) => {
+                  const Icon = config.icon;
+                  const settingKey = `deadline-${key}` as keyof NotificationSettings;
+                  const isEnabled = notificationSettings[settingKey];
+                  return (
+                    <label key={key} className="flex items-center justify-between p-2 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer">
+                      <div className="flex items-center gap-2">
+                        <Icon className={cn('w-4 h-4', config.color)} />
+                        <span className="text-sm text-neutral-700">{config.label}</span>
+                      </div>
+                      <div className={cn(
+                        'relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer',
+                        isEnabled ? 'bg-primary' : 'bg-neutral-300'
+                      )}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleSetting(settingKey);
+                        }}
+                      >
+                        <span className={cn(
+                          'inline-block h-3 w-3 transform rounded-full bg-white transition-transform shadow-sm',
+                          isEnabled ? 'translate-x-5' : 'translate-x-1'
+                        )} />
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-neutral-200 p-5 shadow-sm">
@@ -247,11 +374,15 @@ const NotificationCenter: React.FC = () => {
               <div className="flex flex-wrap gap-2">
                 {Object.entries(notificationSettings).map(([key, enabled]) => {
                   if (enabled) return null;
-                  const config = typeConfig[key as FilterType];
+                  const typeKey = key.startsWith('deadline-') ? 'deadline' : key;
+                  const config = typeConfig[typeKey as FilterType];
                   if (!config) return null;
+                  const subtype = key.startsWith('deadline-')
+                    ? subtypeConfig[key.replace('deadline-', '') as DeadlineSubtype]?.label
+                    : '';
                   return (
                     <span key={key} className="inline-flex items-center gap-1 px-2 py-1 text-xs bg-neutral-100 text-neutral-500 rounded-full line-through">
-                      {config.label}
+                      {config.label}{subtype ? `(${subtype})` : ''}
                     </span>
                   );
                 })}

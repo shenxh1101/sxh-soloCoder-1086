@@ -229,6 +229,9 @@ export const mockDecisions: Decision[] = [
     status: 'in-progress',
     isFavorite: true,
     createdAt: daysAgo(6),
+    ownerHistory: [
+      { ownerId: 'user_3', changedAt: daysAgo(6), changedBy: 'user_1' },
+    ],
   },
   {
     id: 'decision_2',
@@ -242,6 +245,9 @@ export const mockDecisions: Decision[] = [
     status: 'pending',
     isFavorite: false,
     createdAt: daysAgo(5),
+    ownerHistory: [
+      { ownerId: 'user_1', changedAt: daysAgo(5), changedBy: 'user_1' },
+    ],
   },
   {
     id: 'decision_3',
@@ -255,6 +261,9 @@ export const mockDecisions: Decision[] = [
     status: 'completed',
     isFavorite: true,
     createdAt: daysAgo(14),
+    ownerHistory: [
+      { ownerId: 'user_5', changedAt: daysAgo(14), changedBy: 'user_1' },
+    ],
   },
   {
     id: 'decision_4',
@@ -268,6 +277,10 @@ export const mockDecisions: Decision[] = [
     status: 'overdue',
     isFavorite: false,
     createdAt: daysAgo(20),
+    ownerHistory: [
+      { ownerId: 'user_4', changedAt: daysAgo(20), changedBy: 'user_1' },
+      { ownerId: 'user_2', changedAt: daysAgo(10), changedBy: 'user_1' },
+    ],
   },
   {
     id: 'decision_5',
@@ -281,6 +294,9 @@ export const mockDecisions: Decision[] = [
     status: 'in-progress',
     isFavorite: false,
     createdAt: daysAgo(4),
+    ownerHistory: [
+      { ownerId: 'user_4', changedAt: daysAgo(4), changedBy: 'user_1' },
+    ],
   },
 ];
 

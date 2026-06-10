@@ -4,7 +4,10 @@ import { TagBadge } from './TagBadge';
 import { VoteProgress } from './VoteProgress';
 import { formatRelativeTime } from '../utils/dateUtils';
 import { useStore } from '../store/useStore';
-import { MessageCircle, AlertTriangle, CheckCircle, Clock, ChevronDown, ChevronUp, Send, UserCheck, Bell } from 'lucide-react';
+import {
+  MessageCircle, AlertTriangle, CheckCircle, Clock, ChevronDown, ChevronUp,
+  Send, UserCheck, Bell, BarChart3, User
+} from 'lucide-react';
 import { cn } from '../lib/utils';
 
 interface TopicCardProps {
@@ -30,17 +33,20 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
   const [ownerId, setOwnerId] = useState(author?.id || '');
   const [deadline, setDeadline] = useState('');
   const [reminderTime, setReminderTime] = useState('');
+  const [showVoteDetails, setShowVoteDetails] = useState(false);
 
   const currentUserId = useStore(state => state.currentUserId);
   const users = useStore(state => state.users);
   const voteTopic = useStore(state => state.voteTopic);
   const addComment = useStore(state => state.addComment);
   const resolveTopic = useStore(state => state.resolveTopic);
+  const getTopicVoteDetails = useStore(state => state.getTopicVoteDetails);
 
   const status = statusConfig[topic.status];
   const totalVotes = topic.options.reduce((sum, opt) => sum + opt.votes.length, 0);
   const userVote = topic.options.findIndex(opt => opt.votes.includes(currentUserId));
   const topicComments = comments.filter(c => c.topicId === topic.id);
+  const voteDetails = getTopicVoteDetails(topic.id);
 
   const handleVote = (index: number) => {
     voteTopic(topic.id, index, voteComment);
@@ -134,6 +140,76 @@ export const TopicCard: React.FC<TopicCardProps> = ({ topic, author, comments, d
               onVote={() => {}}
               disabled={true}
             />
+          </div>
+        )}
+
+        {totalVotes > 0 && (
+          <div className="mb-4">
+            <button
+              onClick={() => setShowVoteDetails(!showVoteDetails)}
+              className="flex items-center gap-2 text-sm text-primary hover:text-primary/80 font-medium transition-colors"
+            >
+              <BarChart3 className="w-4 h-4" />
+              查看投票明细
+              {showVoteDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+            {showVoteDetails && (
+              <div className="mt-3 space-y-3 animate-fadeIn">
+                {voteDetails.map((detail, idx) => (
+                  <div key={idx} className="p-3 rounded-lg bg-neutral-50 border border-neutral-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-block w-2 h-2 rounded-full bg-primary" />
+                        <span className="font-medium text-sm text-neutral-800">{detail.optionText}</span>
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                          {detail.voters.length} 票
+                        </span>
+                      </div>
+                    </div>
+                    {detail.voters.length > 0 ? (
+                      <div className="space-y-2">
+                        {detail.voters.map(voter => {
+                          const voterComment = detail.latestComment && detail.latestComment.userId === voter.id
+                            ? detail.latestComment
+                            : topicComments.find(c =>
+                                c.userId === voter.id &&
+                                c.content.includes(`"${detail.optionText}"`)
+                              );
+                          const commentText = voterComment
+                            ? voterComment.content.replace(/^【投给"[^"]*"】/, '').trim()
+                            : null;
+                          return (
+                            <div key={voter.id} className="flex items-start gap-2">
+                              <img
+                                src={voter.avatar}
+                                alt={voter.name}
+                                className="w-6 h-6 rounded-full object-cover flex-shrink-0 mt-0.5"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <User className="w-3 h-3 text-neutral-400" />
+                                  <span className="text-sm font-medium text-neutral-700">{voter.name}</span>
+                                  <span className="text-xs text-neutral-400">
+                                    {voterComment ? formatRelativeTime(voterComment.createdAt) : ''}
+                                  </span>
+                                </div>
+                                {commentText && (
+                                  <p className="text-sm text-sage-600 bg-sage/5 rounded px-2 py-1 mt-1">
+                                    说明：{commentText}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-neutral-400">暂无投票</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

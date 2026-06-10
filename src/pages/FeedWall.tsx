@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { PostCard } from '../components/PostCard';
 import { TagBadge } from '../components/TagBadge';
+import { ProjectTimeline } from '../components/ProjectTimeline';
 import { useStore } from '../store/useStore';
 import { projects } from '../utils/mockData';
-import { Plus, Filter, Search, MessageCircle, FileCheck2, User as UserIcon } from 'lucide-react';
+import { Plus, Filter, Search, MessageCircle, FileCheck2, Clock, ListTodo, GitBranch } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from '../utils/dateUtils';
 
 type PriorityFilter = 'all' | 'low' | 'medium' | 'high' | 'urgent';
+type ViewMode = 'feed' | 'timeline';
 
 const FeedWall: React.FC = () => {
   const [content, setContent] = useState('');
@@ -17,12 +19,14 @@ const FeedWall: React.FC = () => {
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('feed');
 
   const posts = useStore(state => state.posts);
   const users = useStore(state => state.users);
   const topics = useStore(state => state.topics);
   const decisions = useStore(state => state.decisions);
   const addPost = useStore(state => state.addPost);
+  const getProjectTimeline = useStore(state => state.getProjectTimeline);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,6 +61,8 @@ const FeedWall: React.FC = () => {
   const projectDecisions = projectFilter !== '全部'
     ? decisions.filter(d => d.project === projectFilter)
     : [];
+
+  const timelineEvents = projectFilter !== '全部' ? getProjectTimeline(projectFilter) : [];
 
   return (
     <div className="space-y-6">
@@ -111,28 +117,54 @@ const FeedWall: React.FC = () => {
       </form>
 
       <div className="flex items-center justify-between gap-4 animate-fadeIn" style={{ animationDelay: '100ms' }}>
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
-          <input
-            type="text"
-            placeholder="搜索动态..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-          />
+        <div className="flex items-center gap-4">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
+            <input
+              type="text"
+              placeholder="搜索动态..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+            />
+          </div>
+          <div className="flex gap-1 bg-neutral-100 rounded-lg p-1">
+            <button
+              onClick={() => setViewMode('feed')}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md transition-colors',
+                viewMode === 'feed' ? 'bg-white text-primary shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
+              )}
+            >
+              <ListTodo className="w-4 h-4" />
+              动态列表
+            </button>
+            <button
+              onClick={() => setViewMode('timeline')}
+              disabled={projectFilter === '全部'}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md transition-colors',
+                viewMode === 'timeline' ? 'bg-white text-primary shadow-sm' : 'text-neutral-500 hover:text-neutral-700',
+                projectFilter === '全部' && 'opacity-50 cursor-not-allowed'
+              )}
+            >
+              <GitBranch className="w-4 h-4" />
+              项目时间线
+            </button>
+          </div>
+          <button
+            onClick={() => setShowFilters(!showFilters)}
+            className={cn(
+              'inline-flex items-center gap-2 px-4 py-2 border rounded-lg text-sm font-medium transition-colors',
+              showFilters
+                ? 'bg-primary/10 border-primary/30 text-primary'
+                : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+            )}
+          >
+            <Filter className="w-4 h-4" />
+            筛选
+          </button>
         </div>
-        <button
-          onClick={() => setShowFilters(!showFilters)}
-          className={cn(
-            'inline-flex items-center gap-2 px-4 py-2 border rounded-lg text-sm font-medium transition-colors',
-            showFilters
-              ? 'bg-primary/10 border-primary/30 text-primary'
-              : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50'
-          )}
-        >
-          <Filter className="w-4 h-4" />
-          筛选
-        </button>
       </div>
 
       {showFilters && (
@@ -178,7 +210,25 @@ const FeedWall: React.FC = () => {
         </div>
       )}
 
-      {projectFilter !== '全部' ? (
+      {projectFilter !== '全部' && viewMode === 'timeline' ? (
+        <div className="animate-fadeIn" style={{ animationDelay: '150ms' }}>
+          <div className="flex items-center gap-3 mb-6">
+            <TagBadge type="project" value={projectFilter} className="text-sm px-3 py-1" />
+            <span className="text-sm text-neutral-500">
+              共 {timelineEvents.length} 条历史记录
+            </span>
+            <div className="flex items-center gap-4 ml-auto text-xs text-neutral-400">
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500"></span>动态</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-purple-500"></span>议题</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sage"></span>投票</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-primary"></span>决策</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-yellow-500"></span>负责人变更</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500"></span>逾期</span>
+            </div>
+          </div>
+          <ProjectTimeline project={projectFilter} events={timelineEvents} />
+        </div>
+      ) : projectFilter !== '全部' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-8">
             <div className="flex items-center gap-3">
@@ -263,7 +313,7 @@ const FeedWall: React.FC = () => {
                           {decision.isFavorite && <span className="text-yellow-500 text-xs">★</span>}
                         </div>
                         <div className="flex items-center gap-2 text-xs text-neutral-500">
-                          <UserIcon className="w-3 h-3" />
+                          <Clock className="w-3 h-3" />
                           <span>{owner?.name}</span>
                           <span>·</span>
                           <span>{decision.status === 'completed' ? '已完成' : decision.status === 'overdue' ? '已逾期' : decision.status === 'in-progress' ? '进行中' : '待开始'}</span>
@@ -289,7 +339,14 @@ const FeedWall: React.FC = () => {
         </div>
       )}
 
-      {filteredPosts.length === 0 && (
+      {projectFilter !== '全部' && viewMode !== 'timeline' && filteredPosts.length === 0 && (
+        <div className="text-center py-12 text-neutral-400">
+          <p className="text-lg">暂无动态</p>
+          <p className="text-sm mt-1">发布第一条进展吧</p>
+        </div>
+      )}
+
+      {projectFilter === '全部' && filteredPosts.length === 0 && (
         <div className="text-center py-12 text-neutral-400">
           <p className="text-lg">暂无动态</p>
           <p className="text-sm mt-1">发布第一条进展吧</p>

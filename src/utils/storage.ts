@@ -1,4 +1,8 @@
 const STORAGE_KEY = 'asyncflow_data';
+const SCHEMA_VERSION_KEY = 'asyncflow_schema_version';
+const CURRENT_SCHEMA_VERSION = 2;
+
+import type { MigrationResult } from '../shared/types';
 
 export interface StorageData {
   currentUserId: string;
@@ -31,3 +35,88 @@ export const getCurrentUserId = (): string => {
 export const setCurrentUserId = (id: string): void => {
   saveToStorage('currentUserId', id);
 };
+
+export const getSchemaVersion = (): number => {
+  return loadFromStorage<number>(SCHEMA_VERSION_KEY, 0);
+};
+
+export const setSchemaVersion = (version: number): void => {
+  saveToStorage(SCHEMA_VERSION_KEY, version);
+};
+
+export const runMigrations = (): MigrationResult => {
+  const currentVersion = getSchemaVersion();
+  const result: MigrationResult = {
+    topicsNeedProject: [],
+    decisionsNeedProject: [],
+    decisionsNeedReminder: [],
+  };
+
+  if (currentVersion < 1) {
+    const storedTopics = loadFromStorage<any[]>('topics', null);
+    if (storedTopics) {
+      const topicsNeedProject: { id: string; title: string }[] = [];
+      const migratedTopics = storedTopics.map(topic => {
+        if (!topic.project) {
+          topicsNeedProject.push({ id: topic.id, title: topic.title });
+          return { ...topic, project: '产品规划' };
+        }
+        return topic;
+      });
+      saveToStorage('topics', migratedTopics);
+      result.topicsNeedProject = topicsNeedProject;
+    }
+
+    const storedDecisions = loadFromStorage<any[]>('decisions', null);
+    if (storedDecisions) {
+      const decisionsNeedProject: { id: string; title: string }[] = [];
+      const decisionsNeedReminder: { id: string; title: string }[] = [];
+      const migratedDecisions = storedDecisions.map(decision => {
+        let migrated = { ...decision };
+        if (!decision.project) {
+          decisionsNeedProject.push({ id: decision.id, title: decision.title });
+          migrated.project = '产品规划';
+        }
+        if (!decision.reminderTime) {
+          decisionsNeedReminder.push({ id: decision.id, title: decision.title });
+          migrated.reminderTime = '';
+        }
+        if (!decision.ownerHistory) {
+          migrated.ownerHistory = [{
+            ownerId: decision.ownerId,
+            changedAt: decision.createdAt,
+            changedBy: decision.ownerId,
+          }];
+        }
+        return migrated;
+      });
+      saveToStorage('decisions', migratedDecisions);
+      result.decisionsNeedProject = decisionsNeedProject;
+      result.decisionsNeedReminder = decisionsNeedReminder;
+    }
+  }
+
+  if (currentVersion < 2) {
+    const storedSettings = loadFromStorage<any>('notificationSettings', null);
+    if (storedSettings && typeof storedSettings.deadline === 'boolean') {
+      const deadlineEnabled = storedSettings.deadline;
+      const migratedSettings = {
+        mention: storedSettings.mention ?? true,
+        'topic-update': storedSettings['topic-update'] ?? true,
+        decision: storedSettings.decision ?? true,
+        'deadline-advance': deadlineEnabled,
+        'deadline-today': deadlineEnabled,
+        'deadline-overdue': deadlineEnabled,
+        stagnant: storedSettings.stagnant ?? true,
+      };
+      saveToStorage('notificationSettings', migratedSettings);
+    }
+  }
+
+  if (currentVersion < CURRENT_SCHEMA_VERSION) {
+    setSchemaVersion(CURRENT_SCHEMA_VERSION);
+  }
+
+  return result;
+};
+

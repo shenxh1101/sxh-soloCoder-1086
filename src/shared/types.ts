@@ -65,22 +65,17 @@ export interface Decision {
   status: 'pending' | 'in-progress' | 'completed' | 'overdue';
   isFavorite: boolean;
   createdAt: string;
+  ownerHistory: { ownerId: string; changedAt: string; changedBy: string }[];
 }
 
 export type NotificationType = 'mention' | 'topic-update' | 'decision' | 'deadline' | 'stagnant';
-
-export interface NotificationSettings {
-  mention: boolean;
-  'topic-update': boolean;
-  decision: boolean;
-  deadline: boolean;
-  stagnant: boolean;
-}
+export type DeadlineSubtype = 'advance' | 'today' | 'overdue';
 
 export interface Notification {
   id: string;
   userId: string;
   type: NotificationType;
+  subtype?: DeadlineSubtype;
   title: string;
   content: string;
   relatedId: string;
@@ -88,25 +83,62 @@ export interface Notification {
   createdAt: string;
 }
 
+export interface NotificationSettings {
+  mention: boolean;
+  'topic-update': boolean;
+  decision: boolean;
+  'deadline-advance': boolean;
+  'deadline-today': boolean;
+  'deadline-overdue': boolean;
+  stagnant: boolean;
+}
+
 export interface ProjectWeeklyData {
-  project: string;
   posts: Post[];
-  topicsOpen: Topic[];
-  topicsResolved: Topic[];
+  topics: Topic[];
   decisions: Decision[];
-  overdueDecisions: Decision[];
+  newOverdueDecisions: Decision[];
+  allOverdueDecisions: Decision[];
 }
 
 export interface WeeklyReport {
+  weekRange: string;
   weekStart: string;
   weekEnd: string;
-  decisions: Decision[];
-  posts: Post[];
-  topicsCreated: number;
-  topicsResolved: number;
-  favoriteDecisions: Decision[];
-  projectData: ProjectWeeklyData[];
-  summary: string;
+  totalPosts: number;
+  newTopics: number;
+  resolvedTopics: number;
+  totalDecisions: number;
+  totalOverdue: number;
+  projects: Record<string, ProjectWeeklyData>;
+  topPicks: { id: string; title: string; summary: string; project: string; createdAt: string }[];
+}
+
+export interface MigrationResult {
+  topicsNeedProject: { id: string; title: string }[];
+  decisionsNeedProject: { id: string; title: string }[];
+  decisionsNeedReminder: { id: string; title: string }[];
+  previousVersion?: number;
+  currentVersion?: number;
+  migratedCount?: number;
+}
+
+export type TimelineEventType = 'post' | 'topic' | 'vote' | 'decision' | 'owner-change' | 'status-change' | 'overdue';
+
+export interface TimelineEvent {
+  id: string;
+  type: TimelineEventType;
+  date: string;
+  title: string;
+  content: string;
+  relatedId: string;
+  userId?: string;
+  ownerId?: string;
+  status?: string;
+  optionIndex?: number;
+  optionText?: string;
+  voteUsers?: string[];
+  comment?: string;
 }
 
 export type PageType = 'feed' | 'topics' | 'decisions' | 'team' | 'notifications';
